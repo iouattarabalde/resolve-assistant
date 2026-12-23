@@ -145,6 +145,10 @@ python -m unittest tests.test_notes_markers -v
 `app/Color Assistant.pyw` is one window with four tabs, in the order of a job : *Préparer*, *Grader*,
 *Livrer*, *Archiver*. Needs `pip install PySide6`.
 
+On Windows, `powershell -ExecutionPolicy Bypass -File app\install.ps1` adds it to the Start menu, from
+where it can be pinned to the taskbar. It still runs from this folder, so an update needs no new
+install. Run it again after moving the folder or changing Python ; `-Remove` takes it away.
+
 - The script pages build the command of a script above and show its report. Two can run at once.
 - The live pages follow Resolve through `resolve_watch.py`, a separate process that runs only while
   a page needs it. They need Resolve Studio with external scripting set to Local.
