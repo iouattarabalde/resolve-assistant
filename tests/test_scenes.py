@@ -261,6 +261,80 @@ class Preview(Base):
 
 
 @unittest.skipIf(shot_match is None, "shot_match needs numpy and tifffile")
+class Faces(Base):
+    """The set says one thing, the faces another : same set light everywhere, faces apart."""
+    clips = [clip(0, 1.0, marks=HERO, face=1.0), clip(1, 1.0, face=1.4), clip(2, 1.0, face=1.4),
+             clip(3, 1.3, []), clip(4, 1.0, [])]
+
+    def gains(self):
+        return {r["name"]: r["gain"][1] for r in self.page.plan["rows"]}
+
+    def test_the_faces_lead(self):
+        self.run_it(self.page.go)
+        self.assertAlmostEqual(self.gains()["A001.mov"], 1 / 1.4, delta=0.04)    # darker, set or not
+        self.assertFalse(self.page.rows.isColumnHidden(1))
+        for r in self.page.plan["rows"]:
+            for name in r["face"]:
+                self.assertTrue((self.page.folder() / name).is_file())
+        self.shot("visages")
+        self.page.view.click()
+        self.assertTrue(self.page.rows.isColumnHidden(1))
+        self.shot("visages_plans")
+        self.run_it(self.page.go, "write")
+        self.assertIn("2 plans écrits", self.text())
+        self.page.stack.setCurrentIndex(0)
+        self.page.by.setCurrentIndex(self.page.by.findData("set"))
+        self.page.enable()
+        self.run_it(self.page.go)
+        self.assertAlmostEqual(self.gains()["A001.mov"], 1.0, delta=0.12)
+
+    def test_one_value_a_recording(self):
+        clips = self.get()["clips"]
+        clips[1].update(file="REC", face=1.4)
+        clips[2].update(file="REC", face=1.0)                        # the head turned, not the light
+        clips[3].update(file="REC", face=None, flags=["Blue"], light=1.0)      # and one without a face
+        clips[4]["flags"] = ["Blue"]
+        self.put(clips=clips)
+        self.run_it(self.page.refresh)
+        self.run_it(self.page.go)
+        g = self.gains()
+        self.assertEqual(g["A001.mov"], g["A002.mov"])
+        self.assertEqual(g["A001.mov"], g["A003.mov"])
+        row = next(r for r in self.page.plan["rows"] if r["name"] == "A004.mov")
+        self.assertIn("pas de visage", row["doubt"][0])
+
+    def test_light_that_changes_in_a_recording(self):
+        clips = self.get()["clips"]
+        clips[1].update(file="REC", face=1.0)
+        clips[2].update(file="REC", face=.5, light=.5)               # face and set both : the light did
+        clips[3].update(file="REC", face=1.0, light=1.0, flags=["Blue"])
+        self.put(clips=clips)
+        self.run_it(self.page.refresh)
+        self.run_it(self.page.go)
+        self.assertGreater(self.gains()["A002.mov"], self.gains()["A001.mov"] * 1.3)
+
+    def test_a_preview_of_before_the_faces_is_not_offered(self):
+        self.run_it(self.page.go)
+        path = self.page.folder() / "plan.json"
+        plan = json.loads(path.read_text(encoding="utf-8"))
+        del plan["by"]
+        path.write_text(json.dumps(plan), encoding="utf-8")
+        self.page.show_plan()
+        self.assertIsNone(self.page.plan)
+        self.assertEqual(self.page.stack.currentIndex(), 0)
+        self.assertEqual(self.page.chosen(), [])
+
+    def test_a_hero_without_a_face(self):
+        clips = self.get()["clips"]
+        clips[0]["face"] = None
+        self.put(clips=clips)
+        self.run_it(self.page.refresh)
+        self.run_it(self.page.go)
+        self.assertEqual(self.page.plan["by"], "set")
+        self.assertIn("visage du héros", self.page.lead_text.text())
+
+
+@unittest.skipIf(shot_match is None, "shot_match needs numpy and tifffile")
 class Write(Base):
     def setUp(self):
         super().setUp()
@@ -272,8 +346,8 @@ class Write(Base):
             if n not in skip:
                 for k in ("graph", "cdl"):
                     self.assertEqual(a.get(k), b.get(k), f"clip {n} {k}")
-                self.assertEqual(b.get("version", "Version 1"), "Version 1")
-                self.assertFalse(b.get("versions"), f"clip {n} kept a version")
+            self.assertEqual(b.get("version", "Version 1"), "Version 1")
+            self.assertFalse(b.get("versions"), f"clip {n} kept a version")
 
     def test_write_then_go_back(self):
         self.run_it(self.page.go)
@@ -282,20 +356,83 @@ class Write(Base):
         self.assertAlmostEqual(self.slopes()[1], 1 / 1.3, delta=0.05)
         self.assertAlmostEqual(self.slopes()[2], 1 / 0.8, delta=0.08)
         self.assertEqual(self.slopes("4"), [1.1] * 5)
-        s = self.get()["clips"]
-        self.assertEqual([c.get("version") for c in s], [None, "ShotMatch", "ShotMatch", None, None])
-        self.assertEqual(s[1]["versions"]["Version 1"],              # the grade of before, intact
-                         {k: self.clean["clips"][1][k] for k in ("graph", "cdl")})
+        self.same_grades(1, 2)                                       # and no version left behind
         self.assertEqual(self.states()["Blue"], "Matchée")
         self.assertEqual(self.get()["page"], "color")
         self.shot("ecrit")
         self.run_it(self.page.restore)
         self.assertIn("2 plans remis", self.text())
-        self.assertEqual(self.slopes(), [None] * 5)
-        self.assertIn("ShotMatch", self.get()["clips"][1]["versions"])     # nothing deleted
+        self.same_grades(1, 2)
+        for n in (1, 2):
+            self.assertEqual(self.get()["clips"][n]["cdl"]["3"]["Slope"], "1.0000 1.0000 1.0000")
         self.assertEqual(self.states()["Blue"], "Aperçu fait")
-        self.run_it(self.page.go)                                    # and again, beside the first
-        self.assertEqual(self.get()["clips"][1]["version"], "ShotMatch 2")
+        self.assertFalse(self.page.batch())
+
+    def test_goes_back_to_his_own_gain_even_after_two_matches(self):
+        clips = self.get()["clips"]
+        clips[1]["cdl"]["3"] = cdl(1.4)
+        self.put(clips=clips)
+        self.run_it(self.page.go)
+        self.page.stack.setCurrentIndex(0)
+        self.page.enable()
+        self.run_it(self.page.go, "preview again")
+        self.run_it(self.page.go, "write again")
+        self.assertIn("2 plans écrits", self.text())
+        self.assertAlmostEqual(self.slopes()[1], 1 / 1.3, delta=0.05)
+        self.run_it(self.page.restore)
+        self.assertAlmostEqual(self.slopes()[1], 1.4, delta=0.02)
+        self.assertFalse(self.page.written())
+
+    def test_a_node_that_holds_more_than_a_gain_is_left_alone(self):
+        clips = self.get()["clips"]
+        clips[1]["cdl"]["3"] = {**cdl(1.2), "Power": "0.8 0.8 0.8"}
+        self.put(clips=clips)
+        self.clean = self.get()
+        self.run_it(self.page.go)
+        self.assertIn("autre chose qu'un Gain", self.text())
+        self.assertIn("1 plan écrit", self.text())
+        self.same_grades(2)
+
+    def test_undo_in_the_wrong_layer(self):
+        self.run_it(self.page.go)
+        self.clean = self.get()
+        self.put(shown=4)
+        self.run_it(self.page.restore)
+        self.assertIn("Affiche le layer 3", self.text())
+        self.same_grades()
+        self.put(shown=3)
+        self.run_it(self.page.restore)
+        self.assertIn("2 plans remis", self.text())
+
+    def test_a_run_cut_short_can_still_go_back(self):
+        """Power cut after the write : the copy is still there, and the journal names it."""
+        self.run_it(self.page.go)
+        clips, written = self.get()["clips"], self.page.written()
+        clips[1]["versions"] = {"Avant ShotMatch": {k: self.clean["clips"][1][k] for k in ("graph", "cdl")}}
+        next(e for e in written[0]["items"] if e["uid"] == "i1")["spare"] = "Avant ShotMatch"
+        self.put(clips=clips)
+        self.page.keep(written)
+        self.run_it(self.page.restore)
+        self.assertIn("2 plans remis", self.text())
+        self.same_grades(2)
+
+    def test_a_copy_resolve_will_not_rename_is_named(self):
+        self.put(shown_until=3, no_rename=True)
+        self.run_it(self.page.go)
+        self.assertIn("Avant ShotMatch", self.text())
+        n, = [n for n, c in enumerate(self.get()["clips"]) if c.get("version") == "Avant ShotMatch"]
+        for key in ("graph", "cdl"):                                 # on the good grade, under that name
+            self.assertEqual(self.get()["clips"][n].get(key), self.clean["clips"][n].get(key))
+
+    def test_an_older_match_in_its_own_version(self):
+        clips = self.get()["clips"]
+        clips[1].update(version="ShotMatch", versions={"Version 1": {k: clips[1][k] for k in ("graph", "cdl")}})
+        self.put(clips=clips)
+        self.page.keep([{"scene": "Blue", "plan": "x", "made": "y", "items": [
+            {"uid": "i1", "before": "Version 1", "after": "ShotMatch"}]}])
+        self.page.enable()
+        self.run_it(self.page.restore)
+        self.assertEqual(self.get()["clips"][1]["version"], "Version 1")
 
     def test_only_the_ticked_shots(self):
         rows = self.page.rows
@@ -332,19 +469,20 @@ class Write(Base):
         self.assertAlmostEqual(self.slopes()[1], 1 / 1.3, delta=0.05)
 
     def test_layer_changed_on_the_way(self):
-        self.put(shown_until=2)                                      # the second write goes astray
+        self.put(shown_until=3)                                      # rehearsal, first shot, then astray
         self.run_it(self.page.go)
         self.assertIn("remis comme avant", self.text())
         self.assertIn("1 plan écrit", self.text())
         self.same_grades(1, 2)
-        self.assertEqual(sum(c.get("version") == "ShotMatch" for c in self.get()["clips"]), 1)
+        self.assertEqual(sum(s is not None for s in self.slopes()), 1)
+        self.assertEqual(self.slopes("4"), [1.1] * 5)                # the stray write is gone
 
     def test_a_version_that_is_not_a_copy(self):
         for flaw in ("blank_versions", "dull_versions"):
             with self.subTest(flaw):
                 self.put(**{flaw: True})
                 self.run_it(self.page.go)
-                self.assertIn("nouvelle version", self.text())
+                self.assertIn("copie de sécurité", self.text())
                 self.assertNotIn("writes", self.get())
                 self.same_grades()
                 self.put(**{flaw: False})
@@ -374,17 +512,17 @@ class Write(Base):
     def test_a_shot_graded_since_is_not_taken_back(self):
         self.run_it(self.page.go)
         clips = self.get()["clips"]
-        clips[1]["versions"]["ShotMatch"] = {k: clips[1][k] for k in ("graph", "cdl")}
-        clips[1]["version"] = "Client v2"
+        clips[1]["cdl"]["3"] = cdl(2)
         self.put(clips=clips)
         self.run_it(self.page.restore)
-        self.assertIn("1 plan sur une autre version", self.text())
-        self.assertEqual(self.get()["clips"][1]["version"], "Client v2")
+        self.assertIn("regradé depuis", self.text())
+        self.assertIn("1 plan remis", self.text())
+        self.assertEqual(self.slopes()[1], 2)
 
     def test_refused_versions(self):
         self.put(no_version=["A001.mov", "A002.mov"])
         self.run_it(self.page.go)
-        self.assertIn("refusé la nouvelle version", self.text())
+        self.assertIn("refusé la copie", self.text())
         self.assertNotIn("writes", self.get())
         self.same_grades()
         self.assertFalse(self.page.batch())
@@ -398,13 +536,13 @@ class Write(Base):
         self.run_it(self.page.go, "preview again")
         self.put(slow=0.05)
         self.page.go.click()
-        self.wait(lambda: "Premier plan" in self.text() or self.page.bar.maximum() == 1, "first shot")
+        self.wait(lambda: "Essai" in self.text() or self.page.bar.maximum() == 1, "first shot")
         self.page.stop.click()
         self.settle("stop")
         self.assertIn("Arrêté en cours de route", self.text())
-        done = [c.get("version") == "ShotMatch" for c in self.get()["clips"]]
-        self.assertEqual(sum(done), 1)
-        self.assertEqual(len(self.page.batch()["items"]), 1)         # what was written can be undone
+        done = sum(s is not None for s in self.slopes())
+        self.assertLess(done, 4)
+        self.assertEqual(len((self.page.batch() or {"items": []})["items"]), done)     # so it can be undone
         for c in self.get()["clips"]:
             self.assertEqual([n[1] for n in c["graph"]["3"]], [True, False])
 

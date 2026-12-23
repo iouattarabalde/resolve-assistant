@@ -93,7 +93,7 @@ class Item:
     def GetEnd(self): return self.c["b"] + 86400
     def GetSourceStartFrame(self): return self.c.get("src", 0)
     def GetSourceEndFrame(self): return self.c.get("src", 0) + (self.c["b"] - self.c["a"]) * self.c.get("speed", 1)
-    def GetMediaPoolItem(self): return Media(self.c["name"]) if self.c.get("media", True) else None
+    def GetMediaPoolItem(self): return Media(self.c.get("file", self.c["name"])) if self.c.get("media", True) else None
     def now(self): return state()["clips"][self.n]
     def GetColorGroup(self): return Group(self.now()["group"]) if self.now().get("group") else None
     def GetClipColor(self): return self.now().get("color", "")
@@ -147,6 +147,19 @@ class Item:
     def DeleteVersionByName(self, name, kind):
         return change(lambda s: s["clips"][self.n].get("versions", {}).pop(name, None) is not None)
 
+    def RenameVersionByName(self, old, new, kind):
+        def work(s):
+            c = s["clips"][self.n]
+            if new in [c.get("version", "Version 1"), *c.get("versions", {})] or s.get("no_rename"):
+                return False
+            if c.get("version", "Version 1") == old:
+                c["version"] = new
+            elif old in c.get("versions", {}):
+                c["versions"][new] = c["versions"].pop(old)
+            else:
+                return False
+        return change(work)
+
     def SetCDL(self, cdl):
         """Lands in the layer the node editor shows, as Resolve does."""
         def work(s):
@@ -177,6 +190,9 @@ class Item:
                           [.30, .20, .12], [.10, .12, .20]])
         lin = paint[rng.integers(0, 6, (h // 15, w // 15))].repeat(15, 0).repeat(15, 1)
         lin = lin * rng.lognormal(0, .12, lin.shape[:2])[..., None] * c.get("light", 1)
+        if c.get("face"):                    # smooth, unlike the rest : that is how NoSkin finds it
+            shade = np.linspace(.8, 1.2, w // 5)[None, :, None]
+            lin[h // 4:h * 3 // 4, w // 5:w // 5 * 2] = np.array([.42, .20, .08]) * c["face"] * shade
         for layer, cdl in sorted(c.get("cdl", {}).items()):
             node = c["graph"].get(layer, [])[int(cdl["NodeIndex"]) - 1:][:1]
             if node and node[0][1]:
@@ -323,8 +339,27 @@ class Resolve:
 
 
 class NoSkin:
-    """ShotMatch's skin finder, without MediaPipe : the painted frames have no people."""
+    """ShotMatch's skin finder, without MediaPipe : a face is the smooth part of the painted frame."""
     reason = None
+
+    class mp:
+        class ImageFormat: SRGB = 0
+        class Image:
+            def __init__(self, image_format, data): self.data = data
+
+    class segmenter:
+        @staticmethod
+        def segment(image):
+            import numpy as np
+            rgb = image.data.astype(float)
+            h, w = rgb.shape[:2]
+            box = (slice(h // 4 + 2, h * 3 // 4 - 2), slice(w // 5 + 2, w // 5 * 2 - 2))
+            classes = np.zeros((h, w), np.uint8)
+            if np.abs(np.diff(rgb[box], axis=0)).mean() < 1:
+                classes[box] = 3
+            mask = type("Mask", (), {"numpy_view": lambda self: classes})()
+            return type("Result", (), {"category_mask": mask})()
+
     def pixels(self, enc, step=1):
         import numpy as np
         return np.zeros((0, 3))

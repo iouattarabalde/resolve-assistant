@@ -25,6 +25,7 @@ NONE = "No flag"                   # shot_match's name for the clips without a f
 MIXED = ""                         # clips with several flags : no scene until one is chosen
 THUMB = QSize(160, 90)
 SMALL = QSize(144, 81)
+FACE = QSize(80, 80)
 AT_ONCE = 4                        # pictures a request, so the reader stays quick to answer
 KEEP = 600                         # pictures in memory
 UNDO = 20
@@ -68,6 +69,7 @@ class ScenesPage(LivePage):
         self.off: dict[str, set] = {}                # plan -> shots unticked in its preview
         self.pix: dict[str, QPixmap | None] = {}
         self.asking = False
+        self.whole = False             # the preview shows whole shots, not faces
         self.plan: dict | None = None
         self.job = ""
         self.after = None
@@ -138,15 +140,19 @@ class ScenesPage(LivePage):
         head.setSpacing(12)
         head.addWidget(self.lead)
         head.addWidget(self.lead_text, 1)
-        self.rows = ui.table(["", "Avant", "Après", "Stops", "Plan"], [28, 156, 156, 72])
+        self.rows = ui.table(["", "Héros", "Avant", "Après", "Stops", "Plan"], [28, 90, 90, 90, 60])
+        self.rows.setWordWrap(True)
+        self.rows.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)     # the last column takes what is left
         self.rows.header().setSectionResizeMode(0, QHeaderView.Fixed)
         self.rows.setUniformRowHeights(True)
         self.recheck = QPushButton("Revérifier")
         self.recheck.setToolTip("Regarde si le héros a été regradé depuis cet aperçu")
         self.restore = QPushButton("Remettre comme avant")
-        self.restore.setToolTip("Recharge la version que chaque plan avait avant ShotMatch")
+        self.restore.setToolTip("Remet le Gain que chaque plan avait avant ShotMatch")
         look = QHBoxLayout()
         look.setSpacing(8)
+        self.view = QPushButton("Images entières")
+        look.addWidget(self.view)
         look.addWidget(self.recheck)
         look.addWidget(self.restore)
         look.addStretch(1)
@@ -173,12 +179,19 @@ class ScenesPage(LivePage):
         self.stop.setVisible(False)
         self.go = QPushButton("Matcher la scène")
         self.go.setProperty("primary", True)
+        self.by = QComboBox()
+        self.by.addItem("Visages", "faces")
+        self.by.addItem("Décor", "set")
+        self.by.setCurrentIndex(max(0, self.by.findData(settings.value("scenes/by"))))
+        self.by.setToolTip("Ce qui guide le match. Visages : la peau d'abord, le décor pour les plans sans visage.\n"
+                           "Décor : les surfaces que les plans partagent.")
         foot = QHBoxLayout()
         foot.setSpacing(8)
         foot.addWidget(self.state, 1)
         foot.addStretch(0)
         foot.addWidget(self.stop)
         foot.addWidget(self.turn)
+        foot.addWidget(self.by)
         foot.addWidget(self.go)
 
         box = QVBoxLayout(self)
@@ -216,6 +229,8 @@ class ScenesPage(LivePage):
         self.recheck.clicked.connect(self.check_hero)
         self.restore.clicked.connect(self.undo_match)
         self.turn.clicked.connect(self.flip)
+        self.view.clicked.connect(self.other_view)
+        self.by.currentIndexChanged.connect(lambda *_: settings.setValue("scenes/by", self.by.currentData()))
         self.stop.clicked.connect(self.halt)
         self.go.clicked.connect(self.act)
         self.fit()
@@ -265,7 +280,7 @@ class ScenesPage(LivePage):
             return "À trier"
         clips = [c for c in self.members(scene) if c["linear"]]
         heroes = [c for c in clips if c["hero"]]
-        plan = read_json(self.folder(scene) / "plan.json", None)
+        plan = self.kept_plan(scene)
         if len(heroes) > 1:
             return f"{len(heroes)} héros"
         if plan:
@@ -531,43 +546,70 @@ class ScenesPage(LivePage):
 
     # ── the preview ──
     def show_plan(self):
-        self.plan = plan = read_json(self.folder() / "plan.json", None)
+        self.plan = plan = self.kept_plan()
         self.rows.blockSignals(True)
         self.rows.clear()
         if plan:
+            with_faces = plan.get("by") == "faces"
+            self.view.setVisible(with_faces)
+            faces = with_faces and not self.whole
+            self.view.setText("Images entières" if faces else "Visages")
+            size = FACE if faces else SMALL
+            self.rows.setColumnHidden(1, not faces)
+            for n in (2, 3):
+                self.rows.setColumnWidth(n, 90 if faces else 156)
+            self.rows.header().setStretchLastSection(False)      # else the last column keeps its old width
+            self.rows.setColumnWidth(5, 40)
+            self.rows.header().setStretchLastSection(True)
             off = self.off.setdefault(plan["made"], set())
             hero, *shots = plan["rows"]
             self.lead.setPixmap(self.picture(hero["after"]))
+            hero_face = ui.plain_icon(self.picture(hero["face"][0], FACE)) if faces else None
             unsure = sum(bool(r["doubt"]) for r in shots)
             text = [f"Héros{' proposé par ShotMatch' if plan['picked'] else ''} : {hero['name']}",
                     plural(len(shots)) + (f", dont {unsure} à regarder d'abord" if unsure else "")
                     + ". Images approximatives, pour comparer."]
+            if plan.get("asked") == "faces" and not with_faces:
+                text.append("Le visage du héros est trop petit ou caché. Match fait sur le décor.")
             if plan.get("missing"):
                 text.append(f"{plural(plan['missing'])} sans image, laissé(s) de côté.")
             self.lead_text.setText("\n".join(text))
             for r in sorted(shots, key=lambda r: (not r["doubt"], -len(r["doubt"]))):
-                row = QTreeWidgetItem(["", "", "", f"{r['stops']:+.2f}" if r["gain"] else "",
+                row = QTreeWidgetItem(["", "", "", "", f"{r['stops']:+.2f}" if r["gain"] else "",
                                        r["name"] + ("\n" + ", ".join(r["doubt"]) if r["doubt"] else "")])
                 row.setData(0, Qt.UserRole, r)
-                row.setTextAlignment(3, Qt.AlignRight | Qt.AlignVCenter)
-                row.setToolTip(4, "\n".join([r["clip"], *r["doubt"], *([r["note"]] if r["note"] else [])]))
-                row.setIcon(1, ui.plain_icon(self.picture(r["before"])))
-                row.setSizeHint(1, SMALL + QSize(0, 8))
+                row.setTextAlignment(4, Qt.AlignRight | Qt.AlignVCenter)
+                row.setToolTip(5, "\n".join([r["clip"], *r["doubt"], *([r["note"]] if r["note"] else [])]))
+                before, after = r["face"] if faces and r.get("face") else (r["before"], r["after"])
+                if faces and r.get("face"):
+                    row.setIcon(1, hero_face)
+                row.setIcon(2, ui.plain_icon(self.picture(before, size)))
+                row.setSizeHint(2, size + QSize(0, 8))
                 if r["gain"]:
-                    row.setIcon(2, ui.plain_icon(self.picture(r["after"])))
+                    row.setIcon(3, ui.plain_icon(self.picture(after, size)))
                     row.setFlags(row.flags() | Qt.ItemIsUserCheckable)
                     row.setCheckState(0, Qt.Unchecked if r["uid"] in off else Qt.Checked)
                 if r["doubt"]:
-                    row.setForeground(4, QColor(ui.WARN))
+                    row.setForeground(5, QColor(ui.WARN))
                 self.rows.addTopLevelItem(row)
-            self.rows.setIconSize(SMALL)
+            self.rows.setIconSize(size)
         else:
             self.stack.setCurrentIndex(0)
         self.rows.blockSignals(False)
 
-    def picture(self, name: str) -> QPixmap:
+    def kept_plan(self, scene: str | None = None) -> dict | None:
+        """The last preview. One of before the faces led has no « by » : it is not offered again."""
+        plan = read_json(self.folder(scene) / "plan.json", None)
+        return plan if plan and "by" in plan else None
+
+    def other_view(self):
+        self.whole = not self.whole
+        self.show_plan()
+        self.enable()
+
+    def picture(self, name: str, size: QSize = SMALL) -> QPixmap:
         pix = QPixmap(str(self.folder() / name))
-        return pix if pix.isNull() else pix.scaled(SMALL, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        return pix if pix.isNull() else pix.scaled(size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
 
     def ticked(self, row: QTreeWidgetItem, column: int):
         if column == 0 and self.plan:
@@ -612,6 +654,7 @@ class ScenesPage(LivePage):
         self.pick.setEnabled(on and real and len(picked) == 1 and picked[0]["linear"])
         self.offer.setEnabled(on and real and len(clips) > 1)
         self.turn.setText("Voir les plans" if seeing else "Voir l'aperçu")
+        self.by.setVisible(not seeing and not self.active())
         self.turn.setVisible(bool(self.plan) and not self.active())
         self.recheck.setEnabled(on and bool(self.plan))
         self.restore.setEnabled(on and bool(self.batch()))
@@ -658,7 +701,7 @@ class ScenesPage(LivePage):
             self.fresh.setChecked(False)
             self.load("Aperçu prêt. Rien n'a été écrit.", ui.GOOD)
             self.when_free(lambda: (self.stack.setCurrentIndex(1), self.enable()))
-        self.start("preview", done, *(["--recapture"] if self.fresh.isChecked() else []))
+        self.start("preview", done, "--by", self.by.currentData(), *(["--recapture"] if self.fresh.isChecked() else []))
 
     def write(self):
         ids = self.chosen()
@@ -666,8 +709,8 @@ class ScenesPage(LivePage):
                                 "1. Dans la page Color, affiche le layer 3 dans l'éditeur de nodes.\n"
                                 "2. Laisse Resolve tranquille jusqu'à la fin. Il change de page et éteint des nodes "
                                 "un moment, puis remet tout.\n\n"
-                                "Le node « Linear » de chaque plan est remplacé dans une nouvelle version "
-                                "« ShotMatch ». Ta version actuelle reste intacte."):
+                                "Le Gain du node « Linear » est remplacé dans la version actuelle de chaque plan. "
+                                "L'app note le Gain d'avant, pour « Remettre comme avant »."):
             return
         path = self.base() / "ids.json"
         path.write_text(json.dumps(ids), encoding="utf-8")
@@ -686,8 +729,33 @@ class ScenesPage(LivePage):
 
     def undo_match(self):
         last = self.batch()
-        if not last or not ui.confirm(self, f"Recharger la version d'avant sur {plural(len(last['items']))} ?\n\n"
-                                            "La version « ShotMatch » reste dans Resolve, rien n'est supprimé."):
+        if not last:
+            return
+        if any("after" in x for x in last["items"]):
+            self.undo_version(last)
+            return
+        if not ui.confirm(self, f"Remettre le Gain d'avant sur {plural(len(last['items']))}, "
+                                f"{scene_name(self.scene)} ?\n\n"
+                                "1. Dans la page Color, affiche le layer 3 dans l'éditeur de nodes.\n"
+                                "2. Laisse Resolve tranquille jusqu'à la fin.\n\n"
+                                "Un plan regradé depuis est laissé tel quel."):
+            return
+
+        def done(r):
+            text = f"{plural(r['done'])} remis comme avant."
+            if r["halted"]:
+                text = r["halted"] + " " + text
+            if r["left"]:
+                name, why = r["left"][0]
+                text += f" {plural(len(r['left']))} laissé(s) tel(s) quel(s) : {name}, {why}."
+            self.pix.clear()
+            self.load(text, ui.WARN if r["left"] or r["halted"] else ui.GOOD)
+        self.start("undo", done)
+
+    def undo_version(self, last: dict):
+        """A match of before 2026-12-23 : it sits in a version of its own."""
+        if not ui.confirm(self, f"Recharger la version d'avant sur {plural(len(last['items']))} ?\n\n"
+                                "La version « ShotMatch » reste dans Resolve, rien n'est supprimé."):
             return
         self.busy = True
         self.enable()
@@ -726,7 +794,7 @@ class ScenesPage(LivePage):
         if self.active() or self.link.writing():
             self.say("Resolve finit une autre action. Réessaie dans un instant.", ui.WARN)
             return
-        if job != "apply" and not self.warned:       # apply asks for itself, every time
+        if job not in ("apply", "undo") and not self.warned:       # those ask for themselves, every time
             if not ui.confirm(self, "ShotMatch va travailler dans Resolve. Tu vas voir la page Edit s'ouvrir et "
                                     "des nodes s'éteindre, le temps de prendre les images. Ensuite les nodes se "
                                     "rallument et ta page revient.\n\nCompte environ une seconde par plan la "
@@ -794,4 +862,4 @@ class ScenesPage(LivePage):
             after(self.result)
             return
         self.load(self.error or "ShotMatch s'est arrêté sans réponse. Regarde dans Resolve si des nodes sont "
-                  "restés éteints, et si des plans sont sur une version « ShotMatch ».", ui.BAD)
+                  "restés éteints, et si des plans ont gardé une version « Avant ShotMatch ».", ui.BAD)

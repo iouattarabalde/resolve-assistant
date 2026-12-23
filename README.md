@@ -193,20 +193,26 @@ Groups the clips into scenes, one flag color each, and matches a scene to its he
    its other uses ; the page says so when that happens.
 2. « Héros » puts a clip marker named Hero, the one First Pass reads. « Proposer un héros » asks
    ShotMatch for one. Grade the hero's `Linear` node.
-3. « Matcher la scène » shows every shot before and after. It writes nothing : nodes go off for the
+3. « Matcher la scène » shows the hero's face and each shot's, before and after, all at one size ;
+   « Images entières » shows the frames. The faces lead (`face_match.py`) : the level of the main
+   face goes to the hero's, its hue part of the way, and all shots of one source file get one
+   value, unless face and set both say the light changed. A shot without a usable face is matched
+   on the set, and says so. « Décor » matches everything on the set. It writes nothing : nodes go off for the
    capture and come back, also when stopped. The first run of a session says so before Resolve
    changes page. Shots to look at first come first (unsteady
    measure, or more than 1.5 stop from the hero) : a help, not a proof.
-4. « Écrire » writes the ticked shots. Each gets a new local version « ShotMatch », a copy of the
-   current one, which stays as it was. The first shot is checked on the image before the others,
-   because `SetCDL` writes into the layer on screen and Resolve cannot say which one that is. Then
-   every shot is checked, and put back if the image does not follow. Clips on a remote version are
-   left alone.
-5. « Remettre comme avant » loads the version of before. It deletes nothing.
+4. « Écrire » replaces the Gain of the `Linear` node of the ticked shots, in the version they are
+   on. A trial goes first into a temporary copy of one grade, because `SetCDL` writes into the layer
+   on screen and Resolve cannot say which one that is. Then each shot has a copy, « Avant ShotMatch »,
+   until its image is checked : the copy is deleted, or takes its place back if the image does not
+   follow. Clips on a remote version, and nodes that hold more than a Gain, are left alone.
+5. « Remettre comme avant » writes back the Gain each node had, measured before the match, with the
+   same checks. A shot graded since is left as it is.
 
 Tick « Images neuves » after changing layers 1 or 2 : frames are kept 48 h (see `shot_match.py`).
 Previews and the list of what was written live in `~/.color-assistant/scenes`.
-Only tested with a fake Resolve so far. Try it on a copy of a project first.
+Writing in the current version is only tested with a fake Resolve so far. Try it on a copy of a
+project first.
 
 ### Nodes on/off
 
@@ -243,7 +249,10 @@ First-pass shot matching on the Color page. Park the playhead on the hero, selec
 clips of the scene, run the script. Each clip is matched to the hero as graded, with Gain
 R/G/B only, in the node labelled `Linear` at the head of layer 3.
 
-### In MagicScript (where it lives)
+### In MagicScript (retired)
+
+ShotMatch is now used from Color Assistant, « Scènes ». This wrapper still builds, but is no longer
+installed.
 
 One script, **ShotMatch** (Colour), with a Mode box: Scene Map, First Pass Preview, First Pass
 Apply, Collect or Collect Final. Scene Map gives each scene of the timeline its own flag colour
