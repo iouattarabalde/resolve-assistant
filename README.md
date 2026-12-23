@@ -229,8 +229,9 @@ What it does to the project while it runs :
 
 - moves the playhead to the middle frame of each clip, and back where it was at the end;
 - switches off every node of layers 3 and 4 and of the group Post-Clip graph (the hero's
-  Linear node stays on), exports a still, then switches them back on. The API has no way to
-  read whether a node was already off, so a node you had switched off yourself comes back on;
+  Linear node stays on), exports a still, then switches them back on. A node you
+  had switched off yourself stays off (Resolve 21.2 and later ; before, the API could not read
+  it and the node came back on);
 - Apply only : **show layer 3 in the node editor before running.** `SetCDL` has no layer
   argument and writes into whichever layer is on screen (run from layer 4, it wrote node 1
   of layer 4). The 21.1 API has no call to pick or read that layer, so after the solve a

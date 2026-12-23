@@ -133,6 +133,24 @@ class ResolveFlowTest(unittest.TestCase):
             for graph in item.layers.values():
                 self.assertTrue(all(graph.enabled), f"{item.name} left a node off")
 
+    def test_a_node_already_off_stays_off(self):
+        touched = []
+        for item in (self.hero, self.shot):
+            for layer, graph in item.layers.items():
+                graph.GetNodeEnabled = lambda i, g=graph: g.enabled[i - 1]        # Resolve 21.2
+                plain = graph.SetNodeEnabled
+                graph.SetNodeEnabled = lambda i, on, k=(item.name, layer), f=plain: (
+                    touched.append((*k, i)), f(i, on))[1]
+        self.shot.layers[3].enabled = [True, False]
+        self.hero.layers[4].enabled = [False]
+        shot_match.run_in_resolve(apply=False)
+        self.assertEqual(self.shot.layers[3].enabled, [True, False])
+        self.assertEqual(self.hero.layers[4].enabled, [False])
+        self.assertEqual(self.shot.layers[4].enabled, [True])             # what it switched is back
+        self.assertNotIn(("shot", 3, 2), touched)                         # never even touched
+        self.assertNotIn(("hero", 4, 1), touched)
+        self.assertEqual(self.states["shot"][3], [False, False])          # and the capture is clean
+
     def test_capture_switches_the_right_nodes(self):
         shot_match.run_in_resolve(apply=False)
         self.assertEqual(self.states["shot"], {1: [True], 3: [False, False], 4: [False]})

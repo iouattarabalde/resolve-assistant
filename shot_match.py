@@ -365,8 +365,8 @@ def export_ungraded_still(project, timeline, item, fps: int, path: Path, keep_li
             for i in range(1, (graph.GetNumNodes() or 0) + 1):
                 if where == f"layer {LINEAR_LAYER}" and i == keep_linear:
                     continue
-                # No documented way to read a node's on/off state: re-enable only what we switched
-                # Resolve objects answer every attribute name, with None for the missing ones
+                # GetNodeEnabled exists since Resolve 21.2: a node already off is left alone, so it
+                # stays off. Before that, Resolve answers None for the name and it comes back on.
                 getter = getattr(graph, "GetNodeEnabled", None)
                 was_on = getter(i) if callable(getter) else None
                 if was_on is False:
