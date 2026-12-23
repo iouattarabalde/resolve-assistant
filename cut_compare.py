@@ -176,7 +176,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Report : {path.resolve()}")
         if work:
             edl = base.with_name(base.name + "_MARKERS.edl")
-            edl.write_text(markers(r, base.name, fps), encoding="utf-8")
+            edl.write_text(markers(r, base.name, fps), encoding="utf-8", newline="\r\n")
             print(f"Markers : {edl.resolve()}")
     except (RuntimeError, OSError, ValueError) as e:
         print(f"Comparison could not run : {e}", file=sys.stderr)

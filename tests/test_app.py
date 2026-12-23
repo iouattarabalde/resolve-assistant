@@ -45,7 +45,8 @@ class App(unittest.TestCase):
     def run_tool(self, tool, *values):
         self.w.menu.setCurrentRow([t["id"] for t in colo.TOOLS].index(tool))
         for (_, f, w), v in zip(self.w.pages.currentWidget().inputs, values):
-            w.setCurrentIndex(w.findData(v)) if f["kind"] == "choice" else w.setText(str(v))
+            w.setCurrentIndex(w.findData(v)) if f["kind"] == "choice" else (
+                w.setPlainText if f["kind"] == "notes" else w.setText)(str(v))
         loop = QEventLoop()
         self.w.process.finished.connect(loop.quit)
         QTimer.singleShot(30000, loop.quit)
@@ -90,6 +91,15 @@ class App(unittest.TestCase):
         self.assertEqual(self.run_tool("qc", out, src, cut), "Aucun échec")
         self.assertIn("A001", self.w.view.toPlainText())
         self.assertIsNotNone(self.w.report)                       # the full report, not the log
+
+    def test_pasted_notes(self):
+        text = "00:10 à 00:12 La forêt est trop sombre\n\n00:31 Peau trop chaude"
+        self.assertEqual(self.run_tool("notes", text, "T_Notes", "24"), "Marqueurs prêts")
+        self.assertIn("La forêt est trop sombre", self.w.view.toPlainText())
+        self.assertTrue((self.root / "marker_edls" / "T_Notes_markers.edl").is_file())
+        self.assertNotIn("sombre", (self.root / "s.ini").read_text() if (self.root / "s.ini").exists()
+                         else "")
+        self.assertIn("N'a pas pu rouler", self.run_tool("notes", "00:99 x", "T", "24"))
 
     def test_failures_never_look_like_results(self):
         self.assertEqual(self.run_tool("prep", ""), "Il manque : Livraison")

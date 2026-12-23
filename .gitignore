@@ -10,6 +10,7 @@ __pycache__/
 qc_reports/
 prep_reports/
 cut_reports/
+marker_edls/
 
 # Editor
 .vscode/

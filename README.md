@@ -119,6 +119,27 @@ been imported in Resolve yet.
 python -m unittest tests.test_cut_compare -v
 ```
 
+## notes_markers.py
+
+A client's timecoded notes, pasted as text, to an EDL of colored markers for Resolve.
+
+```
+python notes_markers.py notes.txt --fps 23.976 --name PROJECT_v2_Notes_Client
+```
+
+A note starts with its timecode : `03:31`, `03.31`, `01:03:31`, `01:00:03:12`, or a range. Lines
+under it continue it ; a line on its own after a blank one is a general note, on the first frame.
+Notes counted from zero are moved to `--start` (default 01:00:00:00). Colors come from keywords in
+French and English : yellow for level, cyan for color, red for a mistake, green for general notes,
+purple for the rest. A timecode it cannot read stops it, with the line number, and writes nothing.
+
+**Limits.** `MM:SS` is read as timecode. A web player shows real time, which at 23.976 or 29.97 fps
+drifts by 3.6 s per hour. It does not know where the timeline ends. The colors are a first guess.
+
+```
+python -m unittest tests.test_notes_markers -v
+```
+
 ## Colo Assistant, the window
 
 `app/Colo Assistant.pyw` runs the scripts above without a terminal : drop a folder or an EDL, press

@@ -17,7 +17,7 @@ from PySide6.QtGui import (QBrush, QColor, QDesktopServices, QFont, QFontDatabas
                            QTextCharFormat, QTextCursor, QTextDocument, QTextTable)
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout,
                                QHBoxLayout, QLabel, QLineEdit, QListWidget, QMainWindow,
-                               QMessageBox, QProgressBar, QPushButton, QSpinBox, QStackedWidget,
+                               QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSpinBox, QStackedWidget,
                                QTextBrowser, QVBoxLayout, QWidget)
 
 HERE = Path(__file__).resolve().parent
@@ -58,6 +58,15 @@ TOOLS = [
                 {"kind": "choice", "label": "Cadence", "flag": "--fps", "values": FPS, "need": True},
                 HANDLES],
      "status": ("Rien à refaire", "Il y a des plans à refaire"), "color": "#ffd60a"},
+    {"id": "notes", "name": "Notes en marqueurs", "script": "notes_markers.py", "args": [],
+     "help": "Colle les notes du client. Chaque timecode devient un marqueur à importer dans Resolve.",
+     "fields": [{"kind": "notes", "label": "Notes", "flag": ""},
+                {"kind": "line", "label": "Nom du fichier", "flag": "--name", "value": ""},
+                {"kind": "choice", "label": "Cadence", "flag": "--fps", "need": True,
+                 "values": ["", "23.976", "24", "25", "29.97", "29.97df", "30", "50", "60"]},
+                {"kind": "line", "label": "Début de la timeline", "flag": "--start",
+                 "value": "01:00:00:00"}],
+     "status": ("Marqueurs prêts", "Problème")},
     {"id": "copy", "name": "Archiver un projet", "script": "archive_copy.py", "args": ["copy"],
      "help": "Copie vérifiée fichier par fichier. N'efface rien, n'écrase rien.",
      "fields": [folder("Projet"), folder("Dossier d'archives")],
@@ -141,6 +150,13 @@ class ToolPage(QWidget):
                 w.setSuffix(" frames")
                 w.setValue(int(saved or f["value"]))
                 w.setFixedWidth(120)
+            elif f["kind"] == "notes":            # client text : never saved in the settings
+                w = QPlainTextEdit()
+                w.setPlaceholderText("03:31 à 04:11  Noirs trop sombres")
+                w.setTabChangesFocus(True)
+                w.setFixedHeight(128)
+            elif f["kind"] == "line":
+                w = QLineEdit(saved or f["value"])
             elif f["kind"] == "choice":
                 w = QComboBox()
                 for v in f["values"]:
@@ -180,6 +196,12 @@ class ToolPage(QWidget):
                     paths.append(text)
             elif f["kind"] == "int":
                 args.append(f"{f['flag']}={w.value()}")
+            elif f["kind"] == "notes":
+                if not w.toPlainText().strip():
+                    return [], f"Il manque : {f['label']}"
+                paths.append("-")
+            elif f["kind"] == "line":
+                args.append(f"{f['flag']}={w.text().strip()}")
             elif f["kind"] == "choice":
                 if not w.currentData():
                     return [], f"Il manque : {f['label']}"
@@ -190,7 +212,9 @@ class ToolPage(QWidget):
 
     def remember(self):
         for key, f, w in self.inputs:
-            if f["kind"] in ("folder", "edl"):
+            if f["kind"] == "notes":
+                continue
+            if f["kind"] in ("folder", "edl", "line"):
                 self.settings.setValue(key, w.text())
             elif f["kind"] == "int":
                 self.settings.setValue(key, w.value())
@@ -323,6 +347,10 @@ class Window(QMainWindow):
         self.busy(True)
         self.say("En cours…")
         self.process.start(str(PYTHON), [str(script), *args])
+        for _, f, w in page.inputs:
+            if f["kind"] == "notes":
+                self.process.write(w.toPlainText().encode("utf-8"))
+        self.process.closeWriteChannel()
 
     def read(self):
         text = self.rest + bytes(self.process.readAllStandardOutput()).decode("utf-8", "replace")
