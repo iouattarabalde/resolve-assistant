@@ -6,6 +6,10 @@ Only a real True from Resolve counts as success.
 """
 from __future__ import annotations
 
+import json
+import os
+from pathlib import Path
+
 MARK = "color-assistant:"          # customData of the markers we add, so we only remove ours
 
 
@@ -59,4 +63,333 @@ def remove_markers(w, project, tl, c) -> dict:
     return {"removed": sum(tl.DeleteMarkerAtFrame(f) is True for f in ours), "found": len(ours)}
 
 
-ACTIONS = {"thumb": thumb, "add_markers": add_markers, "remove_markers": remove_markers}
+# ─── clips ──────────────────────────────────────────────────────
+
+def text(value) -> str:
+    return str(value).strip() if value not in (None, "") else ""
+
+
+def about(media) -> dict:
+    """What a media says about itself. Camera fields are metadata, often empty."""
+    if not media:
+        return {}
+    p, m = media.GetClipProperty() or {}, media.GetMetadata() or {}
+    camera = " ".join(t for t in (text(m.get("Camera Manufacturer")), text(m.get("Camera Type"))) if t)
+    status = text(p.get("Online Status"))
+    return {"reel": text(p.get("Reel Name")), "codec": text(p.get("Video Codec")),
+            "resolution": text(p.get("Resolution")), "fps": text(p.get("FPS")),
+            "bits": text(p.get("Bit Depth")), "camera": camera or text(m.get("Camera #")),
+            "offline": bool(status) and status != "Online"}
+
+
+def read(item, what: str):
+    if what == "color":
+        return item.GetClipColor() or ""
+    if what == "flag":
+        return sorted(item.GetFlagList() or [])
+    if what == "enabled":
+        return bool(item.GetClipEnabled())
+    group = item.GetColorGroup()
+    return group.GetName() if group else ""
+
+
+def write(item, what: str, value, groups: dict) -> bool:
+    """Set a value, and trust what Resolve then says rather than what the call answered."""
+    if what == "color":
+        item.SetClipColor(value) if value else item.ClearClipColor()
+    elif what == "flag":
+        now = set(item.GetFlagList() or [])
+        for color in now - set(value):
+            item.ClearFlags(color)
+        for color in set(value) - now:
+            item.AddFlag(color)
+    elif what == "enabled":
+        item.SetClipEnabled(value)
+    elif value:
+        item.AssignToColorGroup(groups[value])
+    else:
+        item.RemoveFromColorGroup()
+    return read(item, what) == value
+
+
+def progress(w, n: int, total: int) -> None:
+    if n % 25 == 0:
+        w.send({"progress": [n, total]})
+
+
+def list_clips(w, project, tl, c) -> list[dict]:
+    known, out = {}, []
+    for n, (uid, item) in enumerate(w.items.items()):
+        progress(w, n, len(w.items))
+        clip = w.clips[uid]
+        if clip["media"] not in known:
+            known[clip["media"]] = about(item.GetMediaPoolItem())
+        out.append({"uid": uid, "name": clip["name"], "track": clip["track"], "a": clip["a"],
+                    "b": clip["b"], "tc": w.tc(clip["a"]), **known[clip["media"]],
+                    **{what: read(item, what) for what in ("color", "flag", "enabled", "group")}})
+    return sorted(out, key=lambda x: (x["a"], x["track"]))
+
+
+def apply(w, project, tl, c) -> dict:
+    """One change on many clips : color, flag, enabled or group. `undo` holds what it replaced."""
+    what, plan, failed, same, skipped = c["what"], [], [], 0, 0
+    for job in c["jobs"]:
+        for uid in job["uids"]:
+            item = w.items.get(uid)
+            if not item:
+                failed.append("?")
+                continue
+            before = read(item, what)
+            value = job["value"]
+            if what == "flag":
+                value = sorted({*before, value}) if value else []
+            if before == value:
+                same += 1
+            elif what == "group" and before and value and not c.get("regroup"):
+                skipped += 1                     # another group means another Pre-Clip and Post-Clip
+            else:
+                plan.append((uid, item, before, value))
+    groups = {}
+    if what == "group":
+        groups = {g.GetName(): g for g in project.GetColorGroupsList() or []}
+        for name in sorted({value for *_, value in plan if value} - set(groups)):
+            groups[name] = project.AddColorGroup(name)
+            if not groups[name]:
+                raise Refused(f"Resolve n'a pas créé le groupe {name}. Aucun plan n'a changé.")
+    undo = []
+    for n, (uid, item, before, value) in enumerate(plan):
+        progress(w, n, len(plan))
+        try:
+            ok = write(item, what, value, groups)
+        except Exception:
+            ok = False
+        if ok:
+            undo.append({"uid": uid, "before": before, "after": value})
+        else:
+            failed.append(w.tc(w.clips[uid]["a"]))
+    return {"done": len(undo), "same": same, "skipped": skipped, "failed": failed,
+            "undo": {"what": what, "items": undo}}
+
+
+def undo(w, project, tl, c) -> dict:
+    """Put back what `apply` replaced. A clip changed since then is left as it is."""
+    what, back, changed, failed = c["what"], 0, 0, []
+    groups = ({g.GetName(): g for g in project.GetColorGroupsList() or []} if what == "group" else {})
+    for n, x in enumerate(c["items"]):
+        progress(w, n, len(c["items"]))
+        item = w.items.get(x["uid"])
+        now = read(item, what) if item else None
+        if now == x["before"]:
+            back += 1                            # a flag can come off with another use of the media
+        elif now != x["after"]:
+            changed += 1
+        elif what == "group" and x["before"] and x["before"] not in groups:
+            failed.append(w.tc(w.clips[x["uid"]]["a"]))
+        elif write(item, what, x["before"], groups):
+            back += 1
+        else:
+            failed.append(w.tc(w.clips[x["uid"]]["a"]))
+    return {"done": back, "changed": changed, "failed": failed}
+
+
+# ─── nodes ──────────────────────────────────────────────────────
+# A graph is named by its key : clip|uid|layer, pre|group, post|group or timeline.
+
+def layers(project) -> int:
+    try:
+        return max(1, int(project.GetSetting("nodeStackLayers") or 1))
+    except (TypeError, ValueError):
+        return 1
+
+
+def clip_graphs(project, uid: str, item):
+    for layer in range(1, layers(project) + 1):
+        if graph := item.GetNodeGraph(layer):
+            yield f"clip|{uid}|{layer}", graph
+
+
+def graphs(w, project, tl, where: str, scope: str):
+    """The graphs a switch looks in. scope is "current", the clip under the playhead, or "all"."""
+    if where == "timeline":
+        if graph := tl.GetNodeGraph():
+            yield "timeline", graph
+        return
+    if scope == "current":
+        item = tl.GetCurrentVideoItem()
+        if not item:
+            raise Refused("Aucun plan sous la tête de lecture.")
+        if where == "clip":
+            yield from clip_graphs(project, item.GetUniqueId(), item)
+            return
+        group = item.GetColorGroup()
+        if not group:
+            raise Refused("Ce plan n'est dans aucun groupe.")
+        found = [group]
+    elif where == "clip":
+        for n, (uid, item) in enumerate(w.items.items()):
+            progress(w, n, len(w.items))
+            yield from clip_graphs(project, uid, item)
+        return
+    else:
+        found = [g for g in project.GetColorGroupsList() or [] if g.GetClipsInTimeline(tl)]
+    for g in found:
+        if graph := g.GetPreClipNodeGraph() if where == "pre" else g.GetPostClipNodeGraph():
+            yield f"{where}|{g.GetName()}", graph
+
+
+def nodes_in(graph):
+    for i in range(1, (graph.GetNumNodes() or 0) + 1):
+        yield i, text(graph.GetNodeLabel(i))
+
+
+def list_nodes(w, project, tl, c) -> list[dict]:
+    """Every node that acts on the clip under the playhead, from the clip to the timeline."""
+    out = []
+    for where in ("pre", "clip", "post", "timeline"):
+        try:
+            for key, graph in graphs(w, project, tl, where, "current"):
+                out += [{"where": where, "key": key, "index": i, "label": label,
+                         "on": graph.GetNodeEnabled(i) is True,
+                         "tools": [str(t) for t in graph.GetToolsInNode(i) or []]}
+                        for i, label in nodes_in(graph)]
+        except Refused:
+            pass                                 # no clip, or no group : the other graphs still count
+    return out
+
+
+class Journal:
+    """The nodes a switch turned off, on disk before the first one goes dark.
+
+    Without it a crash would leave nodes off with nothing to say which, and turning back on would
+    also light the nodes that were meant to stay off.
+    """
+
+    def __init__(self, path: str, timeline: str):
+        self.path, self.timeline = Path(path), timeline
+        try:
+            self.data = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}
+            self.mine = [tuple(x) for x in self.data.get(timeline, [])]
+        except (OSError, ValueError, AttributeError, TypeError):
+            raise Refused(f"Je ne peux pas lire {self.path}. Je ne touche à aucun node.") from None
+
+    def save(self, entries) -> None:
+        self.mine = sorted(set(entries))
+        data = {**self.data, self.timeline: [list(x) for x in self.mine]}
+        if not self.mine:
+            del data[self.timeline]
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_name(self.path.name + ".tmp")
+            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+            os.replace(tmp, self.path)
+        except OSError:
+            raise Refused(f"Je ne peux pas écrire {self.path}.") from None
+        self.data = data
+
+
+def turn_on(journal: Journal, entries, found: dict) -> tuple[int, int]:
+    """Light the recorded nodes again. Returns how many are on, and how many could not be."""
+    lit = []
+    for entry in entries:
+        key, index, label = entry
+        graph = found.get(key)
+        same = graph and dict(nodes_in(graph)).get(index) == label
+        if same and (graph.GetNodeEnabled(index) is True or graph.SetNodeEnabled(index, True) is True
+                     and graph.GetNodeEnabled(index) is True):
+            lit.append(entry)
+    journal.save(set(journal.mine) - set(lit))
+    return len(lit), len(entries) - len(lit)
+
+
+def switch(w, project, tl, c) -> dict:
+    """Turn the nodes with this label off, or back on. Only what it turned off comes back on."""
+    name, scope = c["label"].strip().casefold(), c["scope"]
+    journal = Journal(c["journal"], tl.GetUniqueId())
+    found, hits = {}, []
+    for key, graph in graphs(w, project, tl, c["where"], scope):
+        found[key] = graph
+        hits += [(key, i, label) for i, label in nodes_in(graph) if label.casefold() == name]
+    mine = [x for x in journal.mine if x[0] in found and x[2].casefold() == name]
+    lit = [x for x in hits if found[x[0]].GetNodeEnabled(x[1]) is True]
+    if not hits and not mine:
+        raise Refused(f"Aucun node « {c['label']} » ici.")
+    places = len({x[0].rsplit("|", 1)[0] if x[0].startswith("clip") else x[0]
+                  for x in mine or lit or hits})
+    if not mine and not lit and scope == "all" and len(hits) > 1:
+        raise Refused(f"Les {len(hits)} nodes « {c['label']} » sont déjà éteints, et pas par "
+                      "Color Assistant. Je n'y touche pas.")
+    result = {"on": not (lit and not mine), "nodes": len(mine or lit or hits), "places": places,
+              "failed": 0}
+    if c.get("dry"):
+        return result
+    if mine:
+        result["nodes"], result["failed"] = turn_on(journal, mine, found)
+    elif lit:
+        journal.save([*journal.mine, *lit])      # first the trace, then the change
+        dark = []
+        for n, (key, i, label) in enumerate(lit):
+            progress(w, n, len(lit))
+            found[key].SetNodeEnabled(i, False)
+            if found[key].GetNodeEnabled(i) is not True:
+                dark.append((key, i, label))
+        journal.save(set(journal.mine) - (set(lit) - set(dark)))
+        result.update(nodes=len(dark), failed=len(lit) - len(dark))
+    else:
+        done = sum(found[key].SetNodeEnabled(i, True) is True for key, i, _ in hits)
+        result.update(nodes=done, failed=len(hits) - done)
+    return result
+
+
+def graph_of(w, project, tl, key: str):
+    kind, _, rest = key.partition("|")
+    if kind == "timeline":
+        return tl.GetNodeGraph()
+    if kind == "clip":
+        uid, _, layer = rest.rpartition("|")
+        item = w.items.get(uid)
+        return item.GetNodeGraph(int(layer)) if item else None
+    group = next((g for g in project.GetColorGroupsList() or [] if g.GetName() == rest), None)
+    if not group:
+        return None
+    return group.GetPreClipNodeGraph() if kind == "pre" else group.GetPostClipNodeGraph()
+
+
+def pending(w, project, tl, c) -> dict:
+    """What the switches left off in this timeline. A node lit by hand since then is forgotten."""
+    journal = Journal(c["journal"], tl.GetUniqueId())
+    off, lost, seen = [], [], []
+    for entry in journal.mine:
+        key, index, label = entry
+        graph = graph_of(w, project, tl, key)
+        if not graph or dict(nodes_in(graph)).get(index) != label:
+            lost.append(entry)
+        elif graph.GetNodeEnabled(index) is True:
+            seen.append(entry)
+        else:
+            off.append(entry)
+    if c.get("restore"):
+        done, failed = turn_on(journal, off, {e[0]: graph_of(w, project, tl, e[0]) for e in off})
+        return {"done": done, "failed": failed}
+    if c.get("forget"):
+        journal.save(set(off))
+        return {"done": len(lost), "failed": 0}
+    if seen:
+        journal.save(set(off) | set(lost))
+    return {"off": [name_place(w, *e) for e in off], "lost": [name_place(w, *e) for e in lost]}
+
+
+def name_place(w, key: str, index: int, label: str) -> dict:
+    kind, _, rest = key.partition("|")
+    out = {"label": label, "frame": None}
+    if kind == "timeline":
+        return {**out, "where": "Timeline"}
+    if kind == "clip":
+        uid, _, layer = rest.rpartition("|")
+        clip = w.clips.get(uid)
+        return {**out, "where": f"{clip['name']}, couche {layer}" if clip else "Plan retiré du montage",
+                "frame": clip["a"] if clip else None}
+    return {**out, "where": f"Groupe {rest}, {'Pre-Clip' if kind == 'pre' else 'Post-Clip'}"}
+
+
+ACTIONS = {f.__name__: f for f in (thumb, add_markers, remove_markers, list_clips, apply, undo,
+                                   list_nodes, switch, pending)}

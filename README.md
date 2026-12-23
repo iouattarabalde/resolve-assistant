@@ -170,8 +170,25 @@ and every other place it is used. A click moves the playhead ; nothing else chan
 *Notes en marqueurs* can also put pasted notes straight into the open timeline, and take back
 that batch.
 
+### Trouver des plans
+
+Filters the clips of the timeline by name, reel, codec, resolution, frame rate, bit depth, camera,
+color, flag, group, state and zone, all combined. A click moves the playhead. The clips found, or
+the ones selected, can take a color, a flag or a group, be enabled or disabled, or be sorted into
+colors or groups by one of those values. A clip that already has a group keeps it unless asked,
+because a group brings its Pre-Clip and Post-Clip. *Annuler* puts back what was there, except on
+clips changed since.
+
+### Nodes on/off
+
+Up to five switches, by node label, for the current clip or the whole timeline. Only what a switch
+turned off comes back on : a node you had off yourself stays off. The list is written to
+`~/.color-assistant/switched_off.json` before the first node goes dark, so *Tout rallumer* works
+even after a crash. The keys Ctrl+Alt+F1 to F5 work inside Resolve while the window is open.
+Needs Resolve 21.2, the first version that can read whether a node is on.
+
 ```
-python -m unittest tests.test_app tests.test_live_notes -v
+python -m unittest tests.test_app tests.test_live_notes tests.test_clips tests.test_nodes -v
 ```
 
 ## shot_match.py

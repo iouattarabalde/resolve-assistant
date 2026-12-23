@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 
 from PySide6.QtCore import QObject, QProcess, QTimer, Signal
+from PySide6.QtWidgets import QLabel, QWidget
 
 import ui
 
@@ -108,6 +109,8 @@ class Link(QObject):
             return
         if "timeline" in m:
             self.timeline, self.markers, self.clip = m, [], None
+            if not self.live:                    # the reader says "live" only after this first read
+                self.set_live(True)
         elif "markers" in m:
             self.markers = m["markers"]
         elif "now" in m:
@@ -115,3 +118,38 @@ class Link(QObject):
             if "clip" in self.now:
                 self.clip = self.now["clip"]
         self.message.emit(m)
+
+
+class LivePage(QWidget):
+    """A page that keeps the link alive while it is on screen, and says when it is not."""
+
+    def __init__(self, link: Link):
+        super().__init__()
+        self.link = link
+        self.state = QLabel(link.why)
+        self.state.setWordWrap(True)
+        link.message.connect(self.take)
+        link.changed.connect(self.show_state)
+
+    def showEvent(self, e):  # noqa: N802
+        super().showEvent(e)
+        self.link.hold(self, True)
+        self.shown()
+
+    def hideEvent(self, e):  # noqa: N802
+        super().hideEvent(e)
+        if not self.window().isMinimized():
+            self.link.hold(self, False)
+
+    def say(self, text: str, color: str = ui.GREY):
+        ui.say(self.state, text, color)
+        self.state.setVisible(bool(text))
+
+    def shown(self):
+        pass
+
+    def take(self, m: dict):
+        pass
+
+    def show_state(self):
+        self.say(self.link.why if not self.link.live else "")

@@ -11,22 +11,21 @@ from PySide6.QtCore import QEvent, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import (QBrush, QColor, QImage, QKeySequence, QPageSize, QPdfWriter,
                            QPixmap, QShortcut, QTextDocument)
 from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QFileDialog, QHBoxLayout,
-                               QLabel, QLineEdit, QMenu, QPushButton, QTreeWidgetItem, QVBoxLayout,
-                               QWidget)
+                               QLabel, QLineEdit, QMenu, QPushButton, QTreeWidgetItem, QVBoxLayout)
 
 import notes_markers
 import ui
-from link import Link
+from link import Link, LivePage
 from notebook import Notebook, find
 from runner import RunPage
 
 
-class NotesPage(QWidget):
+class NotesPage(LivePage):
     """It moves the playhead on a click, and changes nothing else in Resolve."""
 
     def __init__(self, link: Link, book: Notebook, thumbs: Path):
-        super().__init__()
-        self.link, self.book, self.thumbs = link, book, thumbs
+        super().__init__(link)
+        self.book, self.thumbs = book, thumbs
         self.key = self.title = ""
         self.entries: list[dict] = []
         self.at, self.clip = 0, None
@@ -38,8 +37,6 @@ class NotesPage(QWidget):
         self.where = ui.caption()
         self.where.setWordWrap(False)
         self.where.setMinimumWidth(40)
-        self.state = QLabel(link.why)
-        self.state.setWordWrap(True)
         self.refresh = QPushButton("Actualiser")
         self.refresh.setToolTip("Relit le montage, par exemple après avoir déplacé un plan")
         self.more = QPushButton("Plus")
@@ -117,26 +114,10 @@ class NotesPage(QWidget):
         # the picture is taken once the playhead rests on a noted shot, never by moving it
         self.rest = QTimer(self, singleShot=True, interval=900)
         self.rest.timeout.connect(self.take_picture)
-        link.message.connect(self.take)
-        link.changed.connect(self.show_state)
         self.show_state()
 
-    def showEvent(self, e):  # noqa: N802
-        super().showEvent(e)
-        self.link.hold(self, True)
-
-    def hideEvent(self, e):  # noqa: N802
-        super().hideEvent(e)
-        if not self.window().isMinimized():
-            self.link.hold(self, False)
-
-    def say(self, text: str):
-        """A sentence that stays until the playhead moves."""
-        self.state.setText(text)
-        self.state.setVisible(bool(text))
-
     def show_state(self):
-        self.say(self.link.why if not self.link.live else "")
+        super().show_state()
         for w in (self.refresh, self.back, self.next, self.same, self.write):
             w.setEnabled(self.link.live)
 

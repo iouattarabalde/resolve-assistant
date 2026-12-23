@@ -18,14 +18,16 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [p for p in (str(HERE), str(HERE.parent)) if p not in sys.path]
 
 import ui  # noqa: E402
+from clips_page import ClipsPage  # noqa: E402
 from link import Link  # noqa: E402
+from nodes_page import NodesPage  # noqa: E402
 from notebook import Notebook  # noqa: E402
 from notes_page import NotesPage, PastePage  # noqa: E402
 from runner import TOOLS, RunPage  # noqa: E402
 
 # the order of a job. "notes" is live ; the others are ids of runner.TOOLS
 PLACES = [("Préparer", ["prep", "cut"]),
-          ("Grader", ["live", "notes"]),
+          ("Grader", ["live", "notes", "clips", "nodes"]),
           ("Livrer", ["qc"]),
           ("Archiver", ["copy", "verify", "compare"])]
 
@@ -88,6 +90,9 @@ class Window(QMainWindow):
             self.add(tool["id"], tool["name"], page)
         self.add("live", "Notes", NotesPage(self.link, Notebook(self.home / "notes.json"),
                                             self.home / "thumbs"))
+        self.add("clips", "Trouver des plans", ClipsPage(self.link))
+        self.add("nodes", "Nodes on/off", NodesPage(self.link, self.settings,
+                                                    self.home / "switched_off.json"))
 
     def add(self, uid: str, name: str, page: QWidget):
         self.names[uid], self.pages[uid] = name, page
@@ -128,6 +133,7 @@ class Window(QMainWindow):
             return
         for i in busy:
             self.pages[i].shut()
+        self.pages["nodes"].shut()
         self.link.users.clear()
         self.link.shut()
         e.accept()
