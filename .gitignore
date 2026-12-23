@@ -8,6 +8,7 @@ __pycache__/
 
 # Reports never belong in the repo: they name client clips
 qc_reports/
+prep_reports/
 
 # Editor
 .vscode/

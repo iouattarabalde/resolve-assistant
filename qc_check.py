@@ -113,9 +113,11 @@ def parse_edl(path: Path) -> dict[str, list[tuple[str, str]]]:
     """CMX3600 -> {clip stem (lowercase): [(source in, source out), ...]}.
 
     The clip is named by the "* FROM CLIP NAME:" comment when present, else by the reel.
+    A dissolve or wipe is two lines with one event number: FROM names the outgoing clip,
+    "* TO CLIP NAME:" the incoming one.
     """
     event_re = re.compile(
-        r"^\d{3,}\s+(\S+)\s+\S+\s+\S+\s+(?:\d+\s+)?"
+        r"^(\d{3,})\s+(\S+)\s+\S+\s+(\S+)\s+(?:\d+\s+)?"
         r"(\d\d:\d\d:\d\d[:;]\d\d)\s+(\d\d:\d\d:\d\d[:;]\d\d)\s+"
         r"\d\d:\d\d:\d\d[:;]\d\d\s+\d\d:\d\d:\d\d[:;]\d\d")
     events: list[dict] = []
@@ -123,13 +125,21 @@ def parse_edl(path: Path) -> dict[str, list[tuple[str, str]]]:
         line = line.strip()
         m = event_re.match(line)
         if m:
-            reel, src_in, src_out = m.groups()
-            events.append({"name": reel, "in": src_in, "out": src_out, "named": False})
+            num, reel, kind, src_in, src_out = m.groups()
+            events.append({"name": reel, "in": src_in, "out": src_out, "named": False,
+                           "num": num, "cut": kind.upper() == "C"})
             continue
-        c = re.match(r"^\*\s*FROM CLIP NAME:\s*(.+)$", line, re.I)
-        if c and events and not events[-1]["named"]:
-            events[-1]["name"] = Path(c.group(1).strip()).stem
-            events[-1]["named"] = True
+        c = re.match(r"^\*\s*(FROM|TO) CLIP NAME:\s*(.+)$", line, re.I)
+        if not c or not events:
+            continue
+        target = events[-1]
+        if c.group(1).upper() == "TO":
+            target["named"] = False           # the incoming clip wins on a transition line
+        elif (len(events) > 1 and not target["cut"] and events[-2]["num"] == target["num"]):
+            target = events[-2]
+        if not target["named"]:
+            target["name"] = Path(c.group(2).strip()).stem
+            target["named"] = True
     out: dict[str, list[tuple[str, str]]] = {}
     for e in events:
         if not e["named"] and e["name"].upper() in {"BL", "BLK", "BLACK"}:

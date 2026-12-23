@@ -46,6 +46,31 @@ Builds a clean delivery and a broken one with ffmpeg (wrong frame rate, a 12-fra
 handle, a renamed clip, one black frame) and checks that the first passes and each fault in
 the second is caught.
 
+## prep_report.py
+
+What a client delivery holds, before any grading. Read-only, like `qc_check.py`, whose
+probing and EDL code it reuses.
+
+```
+python prep_report.py DELIVERY --edl CUT.edl
+```
+
+It groups the clips by codec, resolution and frame rate, then flags : clips in the cut but not
+delivered, cuts running outside the media, handles under `--handles` (default 24), unreadable
+files, missing timecode, duplicate names, mixed frame rates, and a missing reference or timeline.
+With an EDL it also counts transitions, retimes and unused clips, the signals of conform work.
+It never turns them into hours or a price. The report goes to `prep_reports/`, same exit codes
+as `qc_check.py`.
+
+**Limits of v1.** CMX3600 EDL only : an XML or AAF is listed, not read. RAW clips and frame
+sequences are counted, their handles are not checked. Handles are measured with the clip's own
+frame rate, so check retimed and off-speed clips by eye. A reference is recognised by a file or
+folder named ref, reference or offline.
+
+```
+python -m unittest tests.test_prep_report -v
+```
+
 ## shot_match.py
 
 First-pass shot matching on the Color page. Park the playhead on the hero, select the other
