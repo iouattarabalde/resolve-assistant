@@ -96,6 +96,29 @@ clearing a source, eject the drive, plug it back in and run `verify`. System fil
 python -m unittest tests.test_archive_copy -v
 ```
 
+## cut_compare.py
+
+What changed between two versions of a cut, seen from the grade : for a re-edit after picture lock.
+
+```
+python cut_compare.py OLD.edl NEW.edl --fps 23.976
+```
+
+It lists the shots to grade (new clip, or another part of a known one), the shots to render again
+(longer than the old render with its `--handles`, default 24), changed speeds, moved shots and
+removed shots, with their screen time. When there is work it also writes an EDL of markers for the
+new timeline : red to grade, yellow to render again, purple for speed. Exit codes : 0 nothing to
+do, 1 work, 2 could not run.
+
+**Limits.** CMX3600, non-drop-frame, one video track per EDL. Clips are matched by name, so a
+renamed file reads as new. Reframes, effects and the extra frames a dissolve
+needs are not measured : check them against the reference. The marker file follows Resolve's format but has not
+been imported in Resolve yet.
+
+```
+python -m unittest tests.test_cut_compare -v
+```
+
 ## shot_match.py
 
 First-pass shot matching on the Color page. Park the playhead on the hero, select the other
