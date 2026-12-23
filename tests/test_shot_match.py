@@ -73,6 +73,19 @@ class SolverTest(unittest.TestCase):
         self.assertTrue((self.folder / "out" / "match_values.csv").exists())
         self.assertTrue((self.folder / "out" / "contact_sheet.jpg").exists())
 
+    def test_half_the_balance_shift_from_the_heros_gain(self):
+        stills = [("A", self.folder / "A_HERO.tif"), ("B", self.folder / "B.tif")]
+        own = np.array([1.3, 1.0, 0.8])
+        node = {"gain": own, "power": np.ones(3), "offset": np.full(3, 25.0)}
+        with mock.patch.object(shot_match, "WB_SHARE", 1.0):
+            whole = shot_match.match_stills(stills, "A", self.folder / "whole", node)[1]["gain"]
+        half = shot_match.match_stills(stills, "A", self.folder / "half", node)[1]["gain"]
+        self.assertAlmostEqual(shot_match.luma(half), shot_match.luma(whole), 6)      # exposure untouched
+        for a, b in ((2, 0), (1, 0)):
+            tilt = [np.log2(g[a] / g[b]) for g in (own, half, whole)]
+            self.assertAlmostEqual(tilt[1], (tilt[0] + tilt[2]) / 2, 6)
+            self.assertGreater(abs(tilt[2] - tilt[0]), 0.02)                          # there was a shift to halve
+
     def test_long_scenes_split_the_contact_sheet(self):
         with mock.patch.object(shot_match, "SHEET_ROWS", 1):
             shot_match.match_stills([("A", self.folder / "A_HERO.tif"), ("B", self.folder / "B.tif")],

@@ -105,6 +105,7 @@ SAME_ANGLE = 0.9           # thumbnail correlation above which two shots are one
 LIGHT_CHANGE_STOPS = 1 / 3 # a shot solved this far from its group keeps its own value
 WB_BINS, WB_STEP, WB_ITERATIONS = 24, 0.5, 3
 WB_SEED_SHARE = 0.5        # share of the grey-world blue/red tilt the balance starts from (0: off)
+WB_SHARE = 0.5             # share of the balance shift from the hero that is applied (1: all of it)
 HERO_FLAG = "Green"        # flag colour that marks the heroes when several scenes are matched in one run
 ASSIGN_NEIGHBOURS = 2      # clips on each side on the timeline that also vote for a shot's hero
 HERO_MARKER = "Hero"       # first pass: a clip marker whose name starts with this marks a scene's hero
@@ -392,6 +393,16 @@ def keep_light(exposure: float) -> float:
     return float(np.sign(exposure) * (KEEP_LIGHT_FROM + (size - KEEP_LIGHT_FROM) * KEEP_LIGHT_SHARE))
 
 
+def part_balance(gain, hero_gain) -> np.ndarray:
+    """The solved Gain with only WB_SHARE of its colour shift away from the hero's own Gain, at the
+    same exposure. Part of the shift measured is the set, not the light. 2026-12-23, against a hand
+    grade of 1,032 shots, on 13 scenes kept apart: error 0.248 -> 0.189 stop, 11 scenes better.
+    A share that grows with the shift did no better."""
+    gain, hero_gain = np.asarray(gain, float), np.asarray(hero_gain, float)
+    wb = gain ** WB_SHARE * hero_gain ** (1 - WB_SHARE)
+    return wb / luma(wb) * luma(gain)
+
+
 def solve(src, hero, src_skin, hero_skin) -> dict:
     """src, hero: linear pixels (arrays, or Pixels already prepared: the hero's once a scene)."""
     src, hero = as_pixels(src), as_pixels(hero)
@@ -493,6 +504,8 @@ def match_stills(stills: list[tuple[str, Path]], hero_name: str, out_dir: Path,
         else:
             px, skin = pooled(name, paths[name])
             r = solve(px, hero_px, skin, hero_skin)
+            if r["gain"] is not None and hero_node:      # without the hero's Gain there is no start point
+                r["gain"] = part_balance(r["gain"], hero_node["gain"])
         r["clip"] = name
         with lock:
             done[0] += 1

@@ -355,8 +355,10 @@ folded into Gain), so the script writes Offset 0 and Power 1.
 How it matches : exposure from the surfaces both shots share (pixels grouped by colour, each
 group votes how many stops apart the shots are), pulled 40 % towards skin when both frames
 show skin. Skin comes from MediaPipe's multiclass selfie segmenter; without MediaPipe it
-matches on surfaces only. White balance from the same colour groups. Tuned on two scenes
-against hand matches.
+matches on surfaces only. White balance from the same colour groups, and only half of its
+shift from the hero is applied (`WB_SHARE`) : part of what differs is the set, not the light.
+In Color Assistant, shots matched on a face take their balance from the face instead.
+Tuned on two scenes against hand matches, the half on a hand grade of 1,032 shots.
 
 Shots of one camera angle get one Gain, as in a hand first pass: shots whose thumbnails
 correlate above 0.9 form a group and take its median Gain, or the hero's own Gain when the
