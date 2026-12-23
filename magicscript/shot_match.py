@@ -1,14 +1,16 @@
-# MagicScript script: first-pass shot match. Park the playhead on the hero, select the other clips of the
-# scene, run. Each clip is matched to the hero as graded, with Gain R/G/B in the node labelled Linear.
+# MagicScript script: first-pass shot match of a whole timeline, scene by scene, with Gain R/G/B in the
+# node labelled Linear.
 #
 # How: the work is done by _shot_match_engine.py, which sits next to this file (MagicScript skips files
 # starting with "_") and is a copy of shot_match.py from the resolve-assistant repo: edit it there, then
 # run magicscript/build.py. It runs in a SEPARATE ResolvePython connected to Resolve, so numpy and
 # MediaPipe never load into Resolve itself (MagicScript's rule, as in flip_upside_down_shots). This file
 # only installs the packages, starts it with the dialog's settings and relays its lines to the log.
-# - Preview: values, CSV and a before/after contact sheet in the output folder. Nothing written.
-# - Apply: the same, then Gain into each shot's Linear node through SetCDL, which has no layer argument
-#   and writes into the layer the node editor SHOWS. The hero is left as it is.
+# - Scene Map: whole timeline, one flag colour a scene (replaces the flags).
+# - First Pass Preview: each flagged scene (and the unflagged clips) matched to a hero the solver picks,
+#   values and contact sheets in the output folder. Nothing written.
+# - First Pass Apply: the same, then Gain into each shot's Linear node through SetCDL, which has no layer
+#   argument and writes into the layer the node editor SHOWS. Heroes are left as they are.
 # - Collect: on a scene matched by hand, measures each Linear node and zips stills + truth.json.
 # - Collect Final: the same, plus each clip exported with its whole grade on (final/).
 # MediaPipe is installed without its OpenCV, matplotlib and sounddevice dependencies (the segmenter
@@ -27,13 +29,16 @@ PIP_PYZ_URL = "https://bootstrap.pypa.io/pip/pip.pyz"
 PACKAGES = ["numpy", "tifffile", "pillow", "flatbuffers~=25.9", "absl-py~=2.3", "certifi"]
 MEDIAPIPE = "mediapipe==1.2.0"                           # --no-deps, see above
 
+SCENES = ["Blue", "Cyan", "Green", "Yellow", "Red", "Pink", "Purple", "Fuchsia", "Rose", "Lavender",
+          "Sky", "Mint", "Lemon", "Sand", "Cocoa", "Cream", "No flag"]   # the order of Resolve's flag menu
+
 MANIFEST = {
     "id": "shot_match",
-    "name": "Shot match to the hero",
+    "name": "ShotMatch",
     "category": "Colour",
     "keywords": "shot match matching hero scene exposure white balance gain linear node first pass collect",
-    "description": "Matches the selected clips to the hero under the playhead, with Gain in each clip's Linear node.",
-    "warning": "Apply writes into the layer the node editor is showing, with no undo: show the layer below first.",
+    "description": "First-pass shot match of the whole timeline, scene by scene, with Gain in each clip's Linear node.",
+    "warning": "First Pass Apply writes into the layer the node editor is showing, with no undo: show the layer below first.",
     "needs": "timeline",
     "destructive": True,                                 # Apply; destructive_if only reads a yes/no box
     "save_first": True,
@@ -48,19 +53,43 @@ MANIFEST = {
         {"name": "MediaPipe selfie multiclass segmentation model", "licence": "Apache-2.0", "note": "Downloaded from Google on first use into ~/.shot_match."},
     ],
     "variables": [
-        {"id": "mode", "label": "Mode", "type": "choice", "default": "Preview", "choices": ["Preview", "Apply", "Collect", "Collect Final"],
-         "help": "Preview and both Collects write nothing into the grade. Apply writes Gain into each shot."},
+        {"id": "mode", "label": "Mode", "type": "choice", "default": "First Pass Preview",
+         "choices": ["Scene Map", "First Pass Preview", "First Pass Apply", "Collect", "Collect Final"],
+         "help": "Scene Map REPLACES the flags of every clip with one colour a scene (16 at most, the smallest "
+                 "scene stays unflagged). First Pass Preview matches every shot to a hero the solver picks in its "
+                 "scene (a shot with a face when there is one) and writes nothing. First Pass Apply does the same "
+                 "and writes Gain into each Linear node. Collect and Collect Final measure a scene you matched by "
+                 "hand (selected clips, hero under the playhead) and write nothing."},
         {"id": "layer", "label": "Layer of the Linear node", "type": "int", "default": 3, "min": 1, "max": 9, "pick": False},
         {"id": "node_label", "label": "Node label", "type": "text", "default": "Linear", "pick": False},
-        {"id": "out_dir", "label": "Output folder", "type": "text", "default": "~/Documents/ShotMatch", "browse": "folder",
+        {"id": "out_dir", "label": "Output folder", "type": "text", "default": "~/Code/ShotMatch", "browse": "folder",
          "help": "Runs older than 30 days in it are deleted, only the ones this script made."},
-        {"id": "hero_flag", "label": "Hero flag (several scenes in one run)", "type": "choice", "default": "Green",
-         "choices": ["Blue", "Cyan", "Green", "Yellow", "Red", "Pink", "Purple", "Fuchsia", "Rose", "Lavender",
-                     "Sky", "Mint", "Lemon", "Sand", "Cocoa", "Cream"],
-         "help": "Several scenes: flag each scene's clips in its own colour, and its hero in this colour too. "
-                 "No flagged hero: the hero is the clip under the playhead."},
-        {"id": "keep_light", "label": "Keep part of a big light difference", "type": "bool", "default": True,
-         "help": "Past 1/2 stop from the hero, only 30 % of the rest is corrected."},
+        {"id": "replace_flags", "label": "Replace existing flags (Scene Map)", "type": "bool", "default": False,
+         "help": "Unticked, Scene Map writes nothing on a timeline that already has flags, so flags you set "
+                 "by hand are safe. It still saves the map it would have written."},
+        {"id": "recapture", "label": "Recapture frames", "type": "bool", "default": False,
+         "help": "Scene Map keeps the frame it grabs of each clip and First Pass reuses it for 48 h (clips moved, "
+                 "trimmed or with another LUT are grabbed again on their own). Tick this after changing the "
+                 "input grade (layers 1-2) of many clips, to grab every clip again."},
+        {"id": "all_scenes", "label": "All scenes", "type": "bool", "default": True,
+         "help": "First Pass only. Ticked: every scene. Unticked: only the scenes ticked below."},
+        {"id": "scene_blue", "label": "Scene 1 (Blue)", "type": "bool", "default": False},
+        {"id": "scene_cyan", "label": "Scene 2 (Cyan)", "type": "bool", "default": False},
+        {"id": "scene_green", "label": "Scene 3 (Green)", "type": "bool", "default": False},
+        {"id": "scene_yellow", "label": "Scene 4 (Yellow)", "type": "bool", "default": False},
+        {"id": "scene_red", "label": "Scene 5 (Red)", "type": "bool", "default": False},
+        {"id": "scene_pink", "label": "Scene 6 (Pink)", "type": "bool", "default": False},
+        {"id": "scene_purple", "label": "Scene 7 (Purple)", "type": "bool", "default": False},
+        {"id": "scene_fuchsia", "label": "Scene 8 (Fuchsia)", "type": "bool", "default": False},
+        {"id": "scene_rose", "label": "Scene 9 (Rose)", "type": "bool", "default": False},
+        {"id": "scene_lavender", "label": "Scene 10 (Lavender)", "type": "bool", "default": False},
+        {"id": "scene_sky", "label": "Scene 11 (Sky)", "type": "bool", "default": False},
+        {"id": "scene_mint", "label": "Scene 12 (Mint)", "type": "bool", "default": False},
+        {"id": "scene_lemon", "label": "Scene 13 (Lemon)", "type": "bool", "default": False},
+        {"id": "scene_sand", "label": "Scene 14 (Sand)", "type": "bool", "default": False},
+        {"id": "scene_cocoa", "label": "Scene 15 (Cocoa)", "type": "bool", "default": False},
+        {"id": "scene_cream", "label": "Scene 16 (Cream)", "type": "bool", "default": False},
+        {"id": "scene_no_flag", "label": "Scene 17 (No flag)", "type": "bool", "default": False},
     ],
 }
 
@@ -159,20 +188,27 @@ def run(ctx):
     deps = os.path.join(ctx.kit_dir, "pydeps")
     _ensure_packages(ctx, rp, deps, os.path.join(ctx.kit_dir, "pydeps-tools"))
     args = ["--resolve", mode, "--layer", str(int(v["layer"])), "--label", v["node_label"] or "Linear",
-            "--out", ctx.lib.expand(v["out_dir"]), "--hero-flag", v.get("hero_flag") or "Green"]
-    if not v["keep_light"]:
-        args.append("--no-keep-light")
-    if mode == "apply":
+            "--out", ctx.lib.expand(v["out_dir"])]
+    if mode.startswith("first_pass") and not v.get("all_scenes", True):
+        picked = [n for n in SCENES if v.get("scene_" + n.lower().replace(" ", "_"))]
+        if not picked:
+            raise ValueError("Tick All scenes, or at least one scene colour.")
+        args += ["--scenes", ",".join(picked)]
+    if v.get("recapture") and (mode == "scene_map" or mode.startswith("first_pass")):
+        args.append("--recapture")
+    if mode == "scene_map" and v.get("replace_flags"):
+        args.append("--replace-flags")
+    if mode in ("first_pass_apply", "scene_map"):
         args.append("--confirmed")                      # MagicScript's tick replaced the engine's own window
     boot = ("import sys, runpy; sys.path[:0] = [sys.argv[1]]; sys.argv = [sys.argv[2]] + sys.argv[3:]; "
             "runpy.run_path(sys.argv[0], run_name='__main__')")
-    ctx.log("Shot match %s (build %s)" % (v["mode"], BUILD))
+    ctx.log("ShotMatch %s (build %s)" % (v["mode"], BUILD))
     flags = 0x08000000 if sys.platform == "win32" else 0
     proc = subprocess.Popen([rp, "-u", "-s", "-E", "-c", boot, deps, engine] + args, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
                             creationflags=flags)
     # No window pump means no MagicScript window: started from the Stream Deck or a terminal
-    live = _LiveWindow(ctx, "Shot match: " + v["mode"]) if getattr(ctx, "_pump", None) is None else None
+    live = _LiveWindow(ctx, "ShotMatch: " + v["mode"]) if getattr(ctx, "_pump", None) is None else None
     lines = queue.Queue()
     threading.Thread(target=lambda: [lines.put(l.rstrip()) for l in proc.stdout], daemon=True).start()
     seen = []
@@ -196,5 +232,5 @@ def run(ctx):
     proc.stdout.close()
     if proc.returncode != 0:
         raise RuntimeError(seen[-1] if seen else "the engine stopped with code %s" % proc.returncode)
-    ends = [l for l in seen if l.startswith(("Values and contact sheet:", "Saved:", "Written:", "Cancelled"))]
+    ends = [l for l in seen if l.startswith(("Values and contact sheet:", "Saved:", "Written:", "Cancelled", "Flags written"))]
     return ends[-1] if ends else "Done"

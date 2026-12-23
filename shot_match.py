@@ -47,8 +47,10 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 try:
@@ -65,7 +67,7 @@ except ImportError as missing:
 LINEAR_LAYER = 3
 CAPTURE_OFF_LAYERS = (3, 4)          # shot and scene layers
 LINEAR_LABEL = "Linear"
-OUT_ROOT = Path.home() / "Documents" / "ShotMatch"
+OUT_ROOT = Path.home() / "Code" / "ShotMatch"
 KEEP_DAYS = 30                       # older runs in OUT_ROOT are deleted at the start of a run
 RUN_NAME = re.compile(r"(collect_)?(\d{8}_\d{6})(\.zip)?")
 MODEL_URL = ("https://storage.googleapis.com/mediapipe-models/image_segmenter/"
@@ -81,6 +83,10 @@ DWG_TO_709 = np.array([[1.8986149, -0.79217618, -0.10643872],
                        [-0.12153916, -0.31567585, 1.43721501]])
 
 ANALYSIS_STEP = 2
+ANALYSIS_WIDTH = 960       # frames are sampled down to about this width for surfaces (a 1920 still: every 2nd pixel)
+SKIN_WIDTH = 480           # and to about this for skin (a 1920 still: every 4th pixel)
+CAPTURE_SIZE = 960         # longer edge of the main frame a first pass exports: the solver never looked finer
+SOLVE_THREADS = max(1, min(4, (os.cpu_count() or 2) - 1))   # shots solved at once
 PROGRESS_EVERY = 10        # seconds between progress lines in the Console
 EXTRA_FRAMES = (0.2, 0.8)  # more frames per clip, as fractions of its length (the middle is the main one)
 EXTRA_SIZE = 960           # longer edge of the extra frames, pixels
@@ -98,8 +104,30 @@ KEEP_LIGHT = True          # False: close the whole gap to the hero, whatever it
 SAME_ANGLE = 0.9           # thumbnail correlation above which two shots are one camera angle
 LIGHT_CHANGE_STOPS = 1 / 3 # a shot solved this far from its group keeps its own value
 WB_BINS, WB_STEP, WB_ITERATIONS = 24, 0.5, 3
+WB_SEED_SHARE = 0.5        # share of the grey-world blue/red tilt the balance starts from (0: off)
 HERO_FLAG = "Green"        # flag colour that marks the heroes when several scenes are matched in one run
 ASSIGN_NEIGHBOURS = 2      # clips on each side on the timeline that also vote for a shot's hero
+HERO_MARKER = "Hero"       # first pass: a clip marker whose name starts with this marks a scene's hero
+HERO_MARKER_DATA = "shot_match_hero"   # custom data of the markers Scene Map adds, so it can remove its own
+FLAG_COLOURS = ("Blue", "Cyan", "Green", "Yellow", "Red", "Pink", "Purple", "Fuchsia", "Rose", "Lavender",
+                "Sky", "Mint", "Lemon", "Sand", "Cocoa", "Cream")   # the order of Resolve's flag menu
+NO_FLAG = "No flag"        # first pass: the unflagged clips are one more scene
+
+
+def scene_label(s) -> str:
+    """Ismael's numbering: scene N is the Nth colour of Resolve's flag menu (Blue 1 ... Cream 16),
+    the unflagged clips are scene 17."""
+    if s in FLAG_COLOURS:
+        return f"{FLAG_COLOURS.index(s) + 1} ({s})"
+    if s == NO_FLAG:
+        return f"{len(FLAG_COLOURS) + 1} ({s})"
+    return str(s)
+
+
+def scene_labels(scenes) -> str:
+    return ", ".join(scene_label(s) for s in scenes)
+PICK_SIZE = 480            # longer edge of the frames the first pass looks at to pick each scene's hero
+FACE_SHARE = 0.005         # share of the frame that must be face skin for a shot to count as a face shot
 CLOSE_CALL = 0.05          # hero scores closer than this: Preview asks to check the shot's hero
 
 
@@ -197,6 +225,15 @@ class SkinFinder:
         ok &= (sat > 0.08) & (sat < 0.6)   # drops saturated props the segmenter swallows
         return lin[ok]
 
+    def face_share(self, encoded) -> float:
+        """Share of the frame that is face skin (class 3), 0 without the segmenter."""
+        if self.segmenter is None:
+            return 0.0
+        rgb = np.ascontiguousarray((preview(decode_intermediate(encoded)) * 255).astype(np.uint8))
+        image = self.mp.Image(image_format=self.mp.ImageFormat.SRGB, data=rgb)
+        classes = np.squeeze(self.segmenter.segment(image).category_mask.numpy_view())
+        return float((classes == 3).mean())
+
     def close(self):
         if self.segmenter is not None:
             self.segmenter.close()   # before interpreter shutdown, or MediaPipe errors on exit
@@ -225,24 +262,80 @@ def chroma(px):
     return px[:, :2] / np.maximum(px.sum(-1, keepdims=True), 1e-6)
 
 
+def bin_groups(keys) -> dict:
+    """{bin: indices of its pixels}, the same members as keys == b, from one sort. The old
+    loop compared every pixel with every bin; this gives the same numbers about 5x faster."""
+    if len(keys) == 0:                                          # a frame with no usable pixels
+        return {}
+    order = np.argsort(keys.astype(np.int16), kind="stable")   # radix sort: bins stay under 1100
+    k = keys[order]
+    starts = np.flatnonzero(np.r_[True, k[1:] != k[:-1]])
+    ends = np.r_[starts[1:], len(k)]
+    return {int(k[a]): order[a:b] for a, b in zip(starts, ends)}
+
+
+class Pixels:
+    """One frame's (or pool's) linear pixels with what the solver reads from them prepared once:
+    chromaticity, luma, its colour groups for each grid. The hero's is made once a scene and
+    also keeps its per-group statistics, which every shot of the scene compares against."""
+
+    def __init__(self, px):
+        self.px, self.c, self.y = px, chroma(px), luma(px)
+        self.grids, self.stats, self.wb = {}, {}, None
+        self.lock = threading.Lock()
+
+    def grid(self, bin_count, shift) -> dict:
+        key = (bin_count, shift)
+        if key not in self.grids:
+            idx = np.clip((self.c * bin_count + shift).astype(int), 0, bin_count)
+            self.grids[key] = bin_groups(idx[:, 0] * (bin_count + 1) + idx[:, 1])
+        return self.grids[key]
+
+    def group_stats(self, bin_count, shift, b, members):
+        key = (bin_count, shift, b)
+        if key not in self.stats:
+            self.stats[key] = (np.percentile(self.y[members], [25, 50, 75]),
+                               np.linalg.norm(np.median(self.c[members], 0) - 1 / 3))
+        return self.stats[key]
+
+    def wb_groups(self):
+        """{bin: (median RGB, pixel count)} on the white balance grid."""
+        if self.wb is None:
+            with self.lock:
+                if self.wb is None:
+                    groups = bin_groups(wb_bins(self.px))
+                    self.wb = {b: (np.median(self.px[i], 0), len(i)) for b, i in groups.items()}
+        return self.wb
+
+    def prepare(self):
+        """Every grid and statistic up front: the hero's, before the solve threads share it."""
+        for b, shift in GRIDS:
+            for k, members in self.grid(b, shift).items():
+                if len(members) >= MIN_BIN_PIXELS:
+                    self.group_stats(b, shift, k, members)
+        self.wb_groups()
+        return self
+
+
+def as_pixels(px) -> Pixels:
+    return px if isinstance(px, Pixels) else Pixels(px)
+
+
 def surface_vote(src, hero, bin_count, shift):
     """Stops between shot and hero over the colour groups both show. Grey stone, pavement
     and black leather share one group across many brightnesses, so groups far from
     neutral weigh more, and only the middle half of the votes is averaged."""
-    def bins(c):
-        idx = np.clip((c * bin_count + shift).astype(int), 0, bin_count)
-        return idx[:, 0] * (bin_count + 1) + idx[:, 1]
-    hc, sc = chroma(hero), chroma(src)
-    hb, sb = bins(hc), bins(sc)
+    src, hero = as_pixels(src), as_pixels(hero)
+    sg, hg = src.grid(bin_count, shift), hero.grid(bin_count, shift)
     stops, weights = [], []
-    for b in np.intersect1d(sb, hb):
-        a, h = sb == b, hb == b
-        if a.sum() < MIN_BIN_PIXELS or h.sum() < MIN_BIN_PIXELS:
+    for b in sorted(sg.keys() & hg.keys()):
+        a, h = sg[b], hg[b]
+        if len(a) < MIN_BIN_PIXELS or len(h) < MIN_BIN_PIXELS:
             continue
-        ratio = np.percentile(luma(hero[h]), [25, 50, 75]) / np.percentile(luma(src[a]), [25, 50, 75])
+        hero_q, distance = hero.group_stats(bin_count, shift, b, h)
+        ratio = hero_q / np.percentile(src.y[a], [25, 50, 75])
         stops.append(np.median(np.log2(ratio)))
-        distance = np.linalg.norm(np.median(hc[h], 0) - 1 / 3)
-        weights.append(np.sqrt(min(a.sum(), h.sum())) * (1 + distance / NEUTRAL_SCALE))
+        weights.append(np.sqrt(min(len(a), len(h))) * (1 + distance / NEUTRAL_SCALE))
     if not stops:
         return np.nan
     stops, weights = np.array(stops), np.array(weights)
@@ -253,22 +346,34 @@ def surface_vote(src, hero, bin_count, shift):
     return np.average(stops[keep], weights=weights[keep])
 
 
+def wb_bins(px):
+    idx = np.clip((chroma(px) * WB_BINS).astype(int), 0, WB_BINS - 1)
+    return idx[:, 0] * WB_BINS + idx[:, 1]
+
+
 def white_balance(src, hero):
     """Luma-neutral channel multipliers from the colour shift of shared groups, in half steps."""
-    def bins(px):
-        idx = np.clip((chroma(px) * WB_BINS).astype(int), 0, WB_BINS - 1)
-        return idx[:, 0] * WB_BINS + idx[:, 1]
+    src, hero = as_pixels(src).px, as_pixels(hero)
     wb = np.ones(3)
-    hero_bins = bins(hero)
+    if WB_SEED_SHARE > 0:
+        # Colour groups only pair up the same surfaces once the shots are already close, so a
+        # big shift was left mostly in place. Start from part of the grey-world blue/red tilt,
+        # green/magenta left to the groups. Added 2026-11-13: on the 9 bench scenes B/R RMS
+        # 0.112 -> 0.093 stop, episode collect (1,031 shots) 0.239 -> 0.192, G/M unchanged;
+        # a full grey-world seed did worse (0.157), content differs too much between shots.
+        seed = (hero.px.mean(0) / np.maximum(src.mean(0), 1e-9)) ** WB_SEED_SHARE
+        wb = np.array([seed[0], np.sqrt(seed[0] * seed[2]), seed[2]])
+        wb = wb / luma(wb)
+    hero_groups = hero.wb_groups()
     for _ in range(WB_ITERATIONS):
-        src_bins = bins(src * wb)
+        src_groups = bin_groups(wb_bins(src * wb))
         shifts, weights = [], []
-        for b in np.intersect1d(src_bins, hero_bins):
-            a, h = src[src_bins == b] * wb, hero[hero_bins == b]
-            if len(a) < MIN_BIN_PIXELS or len(h) < MIN_BIN_PIXELS:
+        for b in sorted(src_groups.keys() & hero_groups.keys()):
+            a, (h_median, h_count) = src[src_groups[b]] * wb, hero_groups[b]
+            if len(a) < MIN_BIN_PIXELS or h_count < MIN_BIN_PIXELS:
                 continue
-            shifts.append(np.log(np.median(h, 0) / np.median(a, 0)))
-            weights.append(min(len(a), len(h)))
+            shifts.append(np.log(h_median / np.median(a, 0)))
+            weights.append(min(len(a), h_count))
         if not shifts:
             break
         shift = np.average(np.array(shifts), axis=0, weights=weights)
@@ -288,6 +393,8 @@ def keep_light(exposure: float) -> float:
 
 
 def solve(src, hero, src_skin, hero_skin) -> dict:
+    """src, hero: linear pixels (arrays, or Pixels already prepared: the hero's once a scene)."""
+    src, hero = as_pixels(src), as_pixels(hero)
     votes = np.array([surface_vote(src, hero, b, s) for b, s in GRIDS])
     votes = votes[~np.isnan(votes)]
     if votes.size == 0:
@@ -335,9 +442,18 @@ def match_stills(stills: list[tuple[str, Path]], hero_name: str, out_dir: Path,
     The hero is taken back before its Gamma and Offset, so each Gain is the one that, under
     the same Gamma and Offset, matches the hero: the value for a node that keeps them. Shots
     of the hero's angle get the hero's own Gain."""
-    skin_finder = SkinFinder()
-    if skin_finder.reason:
-        say(f"  Skin: off, {skin_finder.reason}. Matching on surfaces only.")
+    # One segmenter a thread: MediaPipe's is not known to be safe to share
+    local, finders = threading.local(), []
+    lock = threading.Lock()
+
+    def skin_finder():
+        if not hasattr(local, "finder"):
+            local.finder = SkinFinder()
+            with lock:
+                if not finders and local.finder.reason:
+                    say(f"  Skin: off, {local.finder.reason}. Matching on surfaces only.")
+                finders.append(local.finder)
+        return local.finder
     # Only a thumbnail and a fingerprint of each clip stay in memory: a full frame is about
     # 50 MB, too much to hold for an episode of 200 shots
     prints, thumbs = {}, {}
@@ -345,16 +461,20 @@ def match_stills(stills: list[tuple[str, Path]], hero_name: str, out_dir: Path,
     def pooled(name, path):
         """Surface and skin pixels of the main frame and of its extra frames, if any."""
         enc = load_still(path)
-        prints[name], thumbs[name] = fingerprint(enc), enc[::4, ::4].astype(np.float32)
+        thumb_step = max(1, round(enc.shape[1] / 480))
+        prints[name], thumbs[name] = fingerprint(enc), enc[::thumb_step, ::thumb_step].astype(np.float32)
         extras = [load_still(x) for x in extra_paths(path)]
+        finder = skin_finder()
         if not extras:
-            return analysis_pixels(enc), skin_finder.pixels(enc)
+            return (analysis_pixels(enc, max(1, round(enc.shape[1] / ANALYSIS_WIDTH))),
+                    finder.pixels(enc, max(1, round(enc.shape[1] / SKIN_WIDTH))))
         # Extra frames are smaller: bring the main one to their size so each frame counts alike
         factor = max(1, round(enc.shape[1] / extras[0].shape[1]))
         frames = [enc[::factor, ::factor]] + extras
-        step, skin_step = max(1, ANALYSIS_STEP // factor), max(1, 4 // factor)
+        width = frames[0].shape[1]
+        step, skin_step = max(1, round(width / ANALYSIS_WIDTH)), max(1, round(width / SKIN_WIDTH))
         return (np.concatenate([analysis_pixels(f, step) for f in frames]),
-                np.concatenate([skin_finder.pixels(f, skin_step) for f in frames]))
+                np.concatenate([finder.pixels(f, skin_step) for f in frames]))
     paths = dict(stills)
     hero_px, hero_skin = pooled(hero_name, paths[hero_name])
     power, lift = node_parts(hero_node)
@@ -362,20 +482,31 @@ def match_stills(stills: list[tuple[str, Path]], hero_name: str, out_dir: Path,
         def before_node(px):
             return np.maximum(px ** (1 / power) - lift, 1e-6)
         hero_px, hero_skin = before_node(hero_px), before_node(hero_skin)
-    rows, sheet = [], []
-    progress = Progress("Solve", len(stills))
-    for done, (name, _) in enumerate(stills):
-        if done:
-            progress.step(done)
+    hero_px = Pixels(hero_px).prepare()   # once a scene, shared by the solve threads
+    sheet = []
+    progress, done = Progress("Solve", len(stills)), [0]
+
+    def one(item):
+        name, _ = item
         if name == hero_name:
             r = {"gain": np.ones(3), "surfaces": 0.0, "skin": np.nan, "spread": 0.0, "note": "hero"}
         else:
             px, skin = pooled(name, paths[name])
             r = solve(px, hero_px, skin, hero_skin)
         r["clip"] = name
-        rows.append(r)
-    progress.step(len(stills))
-    skin_finder.close()
+        with lock:
+            done[0] += 1
+            progress.step(done[0])
+        return r
+    try:
+        if SOLVE_THREADS > 1 and len(stills) > 2:
+            with ThreadPoolExecutor(SOLVE_THREADS) as pool:
+                rows = list(pool.map(one, stills))   # map keeps the order of stills
+        else:
+            rows = [one(x) for x in stills]
+    finally:
+        for finder in finders:
+            finder.close()
     for r in rows:
         if (notes or {}).get(r["clip"]):
             r["note"] = (r["note"] + "; " if r["note"] else "") + notes[r["clip"]]
@@ -713,6 +844,31 @@ def configure(layer=None, label=None, out_root=None, keep_light=None, hero_flag=
         HERO_FLAG = hero_flag
 
 
+@contextlib.contextmanager
+def on_edit_page():
+    """The Edit page for the duration, then back to the page the run started on. Every node
+    switched off or on makes the Color page redraw: on Shark 2026-11-12 a capture took 1 to 4 s
+    there and 0.3 s on the Edit page, for the same image to the bit. Writing (SetCDL into the
+    layer the node editor shows) still happens on the Color page, see write_on_color_page()."""
+    resolve = get_resolve()
+    start = resolve.GetCurrentPage() or "color"
+    resolve.OpenPage("edit")
+    try:
+        yield
+    finally:
+        resolve.OpenPage(start)
+
+
+@contextlib.contextmanager
+def write_on_color_page():
+    resolve = get_resolve()
+    resolve.OpenPage("color")
+    try:
+        yield
+    finally:
+        resolve.OpenPage("edit")
+
+
 def get_resolve():
     injected = globals().get("resolve")   # the Scripts menu provides it
     if injected:
@@ -810,7 +966,7 @@ def grade_switched_off(item, keep_linear: int | None = None):
 
 
 def export_ungraded_still(project, timeline, item, fps: int, path: Path, keep_linear: int | None = None,
-                          extras: bool = False, whole_grade: bool = False) -> list[str]:
+                          extras: bool = False, whole_grade: bool = False, size: int | None = None) -> list[str]:
     """Middle frame of the clip with layers 3-4 and Post-Clip off, except the Linear node
     `keep_linear` when given (the hero's, so shots match the hero as graded). Returns problems.
     Uses TimelineItem.ExportFrame (21.1.2: no playhead move; on Shark 2026-10-28 it gave the
@@ -820,7 +976,10 @@ def export_ungraded_still(project, timeline, item, fps: int, path: Path, keep_li
     with switching as problems:
         if callable(export):
             offset = (int(item.GetEnd()) - int(item.GetStart())) // 2
-            result = export(offset, {"outputType": "file", "filePath": str(path)}) or {}
+            options = {"outputType": "file", "filePath": str(path)}
+            if size:
+                options["maxDimension"] = size
+            result = export(offset, options) or {}
             if result.get("success") and path.exists():
                 # More frames of the clip, smaller, so one odd moment weighs less (ExportFrame only)
                 length = int(item.GetEnd()) - int(item.GetStart())
@@ -829,14 +988,202 @@ def export_ungraded_still(project, timeline, item, fps: int, path: Path, keep_li
                     export(int(length * at), {"outputType": "file", "filePath": str(extra),
                                               "maxDimension": EXTRA_SIZE})
                 return problems
-        mid = (int(item.GetStart()) + int(item.GetEnd())) // 2
-        if not timeline.SetCurrentTimecode(frames_to_tc(mid, fps)):
-            problems.append("could not move the playhead to the clip")
-            return problems
-        time.sleep(0.5)   # let the viewer re-render before grabbing it
-        if not project.ExportCurrentFrameAsStill(str(path)) or not path.exists():
-            problems.append("still export failed")
+        # The viewer shows the top track: a clip under another is only seen with the tracks above it off
+        with only_track(timeline, item) as track_problems:
+            problems.extend(track_problems)
+            mid = (int(item.GetStart()) + int(item.GetEnd())) // 2
+            if not timeline.SetCurrentTimecode(frames_to_tc(mid, fps)):
+                problems.append("could not move the playhead to the clip")
+                return problems
+            time.sleep(0.5)   # let the viewer re-render before grabbing it
+            if not project.ExportCurrentFrameAsStill(str(path)) or not path.exists():
+                problems.append("still export failed")
     return problems
+
+
+def item_track(item) -> int | None:
+    where = item.GetTrackTypeAndIndex() if callable(getattr(item, "GetTrackTypeAndIndex", None)) else None
+    return int(where[1]) if where and len(where) == 2 else None
+
+
+@contextlib.contextmanager
+def only_track(timeline, item):
+    """Every other enabled video track off for the duration, then back on. Only for the playhead
+    route: TimelineItem.ExportFrame gives a clip's own picture whatever sits above it (seen on
+    21.2, 2026-11-12: a V1 clip fully covered by V2 exported as itself)."""
+    problems, switched = [], []
+    track = item_track(item)
+    try:
+        if track is None:
+            problems.append("could not tell the clip's track, so clips above it may be in the still")
+        else:
+            for other in range(1, (timeline.GetTrackCount("video") or 0) + 1):
+                if other != track and timeline.GetIsTrackEnabled("video", other):
+                    if timeline.SetTrackEnable("video", other, False):
+                        switched.append(other)
+                    else:
+                        problems.append(f"could not switch off track V{other}")
+        yield problems
+    finally:
+        for other in switched:
+            if not timeline.SetTrackEnable("video", other, True):
+                say(f"  COULD NOT SWITCH TRACK V{other} BACK ON, switch it on by hand")
+
+
+def timeline_clips(timeline) -> list:
+    """Every clip of the enabled video tracks, bottom track first."""
+    clips = []
+    for track in range(1, (timeline.GetTrackCount("video") or 0) + 1):
+        if timeline.GetIsTrackEnabled("video", track):
+            clips.extend(timeline.GetItemListInTrack("video", track) or [])
+    return clips
+
+
+FRAME_CACHE_HOURS = 48     # Scene Map's frames are reused by First Pass this long (then grabbed again)
+FRAME_CACHE_KEEP_DAYS = 7  # cached frames older than this are deleted at the start of a run
+RECAPTURE = False          # dialog "Recapture frames": ignore the cache, grab every clip again
+
+
+def _safe(text: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", text or "")[:80] or "_"
+
+
+def grade_signature(item) -> list:
+    """What, outside the layers switched off for capture, shapes a clip's frame: node count,
+    labels and LUTs of the other layers. Wheel values cannot be read, so the cache also expires
+    after FRAME_CACHE_HOURS and the dialog can force a new grab."""
+    sig = []
+    for layer in range(1, max(CAPTURE_OFF_LAYERS) + 1):
+        if layer in CAPTURE_OFF_LAYERS:
+            continue
+        graph = item.GetNodeGraph(layer)
+        if not graph:
+            sig.append(None)
+            continue
+        nodes = []
+        for i in range(1, (graph.GetNumNodes() or 0) + 1):
+            lut = getattr(graph, "GetLUT", None)
+            nodes.append([graph.GetNodeLabel(i) or "", (lut(i) if callable(lut) else None) or ""])
+        sig.append(nodes)
+    return sig
+
+
+def clip_key(item) -> list:
+    """Changes when the clip, its place, its source range or its fixed grade changes."""
+    def call(name):
+        f = getattr(item, name, None)
+        try:
+            return f() if callable(f) else None
+        except Exception:
+            return None
+    media = call("GetMediaPoolItem")
+    return [item.GetUniqueId(), call("GetStart"), call("GetEnd"), call("GetLeftOffset"),
+            call("GetSourceStartFrame"), media.GetUniqueId() if media else None,
+            list(CAPTURE_OFF_LAYERS), CAPTURE_SIZE, list(EXTRA_FRAMES), grade_signature(item)]
+
+
+class FrameCache:
+    """The frames First Pass solves on (layers 3-4 and Post-Clip off, main frame + extras),
+    kept per clip in OUT_ROOT/frames/<project>__<timeline>. Scene Map fills it, First Pass
+    reuses every clip whose key is unchanged and grabs only the others. Files are recompressed
+    (lossless) in the background so an episode takes a few GB, not ten."""
+
+    def __init__(self, project, timeline):
+        self.dir = OUT_ROOT / "frames" / f"{_safe(project.GetName())}__{_safe(timeline.GetName())}"
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.index_path = self.dir / "index.json"
+        try:
+            self.index = json.loads(self.index_path.read_text())
+        except (OSError, ValueError):
+            self.index = {}
+        self.hits = self.grabs = 0
+        self.packer = ThreadPoolExecutor(1)
+        self.pending = []
+        self._prune()
+
+    def _prune(self) -> None:
+        root = OUT_ROOT / "frames"
+        cutoff = time.time() - FRAME_CACHE_KEEP_DAYS * 86400
+        for f in root.glob("*/*.tif"):
+            try:
+                if f.stat().st_mtime < cutoff:
+                    f.unlink()
+            except OSError:
+                pass
+        for d in root.iterdir():
+            if d.is_dir() and not any(d.glob("*.tif")):
+                shutil.rmtree(d, ignore_errors=True)
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self.index = {k: v for k, v in self.index.items() if (self.dir / v["file"]).exists()}
+
+    def path_of(self, item) -> Path:
+        return self.dir / f"{_safe(item.GetUniqueId())}.tif"
+
+    def get(self, item, key=None) -> Path | None:
+        if RECAPTURE:
+            return None
+        entry = self.index.get(item.GetUniqueId())
+        if not entry or entry["key"] != json.loads(json.dumps(key or clip_key(item))):
+            return None
+        if time.time() - entry["made"] > FRAME_CACHE_HOURS * 3600:
+            return None
+        path = self.dir / entry["file"]
+        if not path.exists():
+            return None
+        self.hits += 1
+        return path
+
+    def frames(self, project, timeline, item, fps: int) -> tuple[Path | None, np.ndarray | None, list[str]]:
+        """(main frame path, main frame as loaded, problems): from the cache, else grabbed now.
+        The frame is loaded here, before the background recompression touches the file."""
+        key = clip_key(item)
+        hit = self.get(item, key)
+        if hit:
+            try:
+                return hit, load_still(hit), []
+            except Exception:
+                self.hits -= 1   # unreadable: grab it again
+        path = self.path_of(item)
+        for old in [path] + extra_paths(path):
+            old.unlink(missing_ok=True)
+        problems = export_ungraded_still(project, timeline, item, fps, path, extras=True, size=CAPTURE_SIZE)
+        if not path.exists():
+            return None, None, problems
+        encoded = load_still(path)
+        self.grabs += 1
+        self.index[item.GetUniqueId()] = {"key": key, "file": path.name, "made": time.time()}
+        self.pending.append(self.packer.submit(self._pack, [path] + extra_paths(path)))
+        return path, encoded, problems
+
+    @staticmethod
+    def _pack(paths) -> None:
+        for p in paths:
+            try:
+                img = tifffile.imread(str(p))
+                tmp = p.with_suffix(".tmp")
+                tifffile.imwrite(str(tmp), img, compression=("zlib", 1))
+                os.replace(tmp, p)
+            except Exception:
+                p.with_suffix(".tmp").unlink(missing_ok=True)   # an uncompressed frame is still a good frame
+
+    def save(self) -> None:
+        for f in self.pending:
+            f.result()
+        self.pending = []
+        self.packer.shutdown()
+        tmp = self.index_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.index))
+        os.replace(tmp, self.index_path)
+
+    def report(self) -> str:
+        return (f"{self.hits} clips from frames already grabbed (Scene Map or an earlier run), "
+                f"{self.grabs} grabbed now")
+
+
+def hero_marked(item) -> bool:
+    markers = item.GetMarkers() or {}
+    return any(str((m or {}).get("name", "")).strip().lower().startswith(HERO_MARKER.lower())
+               for m in markers.values())
 
 
 def confirm_write(resolve, count: int, hero_text: str) -> bool:
@@ -898,6 +1245,7 @@ def write_gains(rows: list[dict], targets: dict, out_dir: Path, hero_node: dict 
                "Offset": f"{lift[0]:.5f} {lift[1]:.5f} {lift[2]:.5f}",
                "Power": f"{power[0]:.4f} {power[1]:.4f} {power[2]:.4f}", "Saturation": "1.0000"}
         (written if item.SetCDL(cdl) else failed).append(r["clip"])
+    out_dir.mkdir(parents=True, exist_ok=True)
     with open(out_dir / "written.txt", "w") as f:
         f.write(f"Written to the {LINEAR_LABEL} node (layer {LINEAR_LAYER}) of:\n" + "\n".join(written) + "\n")
         if failed:
@@ -907,7 +1255,7 @@ def write_gains(rows: list[dict], targets: dict, out_dir: Path, hero_node: dict 
 
 
 def verify_written(project, timeline, fps: int, rows: list[dict], targets: dict, stills: dict,
-                   hero_node: dict | None, still_dir: Path) -> None:
+                   hero_node: dict | None, still_dir: Path, size: int | None = None) -> None:
     """Exports each written shot with only its Linear node on and compares it with what the
     node should do to the Linear-off still already taken: Gain, then the hero's Offset and
     Gamma. A gap over 0.05 stop means Resolve did not put the values where intended."""
@@ -919,7 +1267,7 @@ def verify_written(project, timeline, fps: int, rows: list[dict], targets: dict,
                 continue
             item, node = targets[r["clip"]]
             path = still_dir / f"_check_{r['clip']}.tif"
-            export_ungraded_still(project, timeline, item, fps, path, node)
+            export_ungraded_still(project, timeline, item, fps, path, node, size=size)
             if not path.exists():
                 bad.append(f"{r['clip']}: could not export it to check")
                 continue
@@ -967,10 +1315,8 @@ def clean_old_runs(now: datetime.datetime | None = None) -> None:
         say(f"  Cleaned {OUT_ROOT}: {removed} runs older than {KEEP_DAYS} days deleted, {freed / 1e6:.0f} MB freed.")
 
 
-def open_scene(flags: bool = True):
-    """resolve, project, timeline, fps, heroes, clips (heroes included), or Stop. The heroes
-    are the selected clips flagged HERO_FLAG when there are any (several scenes in one run,
-    flags=True), else the clip under the playhead."""
+def open_timeline():
+    """resolve, project, timeline, fps, or Stop."""
     resolve = get_resolve()
     project = resolve.GetProjectManager().GetCurrentProject()
     timeline = project.GetCurrentTimeline() if project else None
@@ -984,6 +1330,14 @@ def open_scene(flags: bool = True):
         fps = round(float(rate.split()[0]))
     except (IndexError, ValueError):
         raise Stop(f"Could not read the timeline frame rate (got {rate!r}).")
+    return resolve, project, timeline, fps
+
+
+def open_scene(flags: bool = True):
+    """resolve, project, timeline, fps, heroes, clips (heroes included), or Stop. The heroes
+    are the selected clips flagged HERO_FLAG when there are any (several scenes in one run,
+    flags=True), else the clip under the playhead."""
+    resolve, project, timeline, fps = open_timeline()
     clips = selected_clips(timeline)
     flagged = [c for c in clips if HERO_FLAG in (c.GetFlagList() or [])] if flags else []
     if flagged:
@@ -1026,21 +1380,259 @@ def scenes_by_flag(clips: list, heroes: list) -> dict:
     return colour
 
 
-def run_in_resolve(apply: bool = False, confirmed: bool = False) -> int:
-    """confirmed: the host already asked before writing (MagicScript's destructive tick)."""
-    resolve, project, timeline, fps, hero_items, clips = open_scene()
+ONLY_SCENES: tuple = ()    # first pass: only these scenes (flag colours or NO_FLAG), all when empty
+
+
+def open_first_pass():
+    """The whole timeline as scenes: every clip of the enabled tracks, one scene per flag
+    colour plus one for the clips with no flag (Scene Map sets the flags up). Each scene's
+    hero is picked here, see pick_heroes(); a clip marker named HERO_MARKER overrides the pick
+    for its scene. Returns resolve, project, timeline, fps, heroes, clips, {clip id: scene}."""
+    resolve, project, timeline, fps = open_timeline()
+    scene, marked = {}, {}
+    clips = [c for c in timeline_clips(timeline) if linear_node(c) is not None]
+    for c in clips:
+        flags = c.GetFlagList() or []
+        if len(flags) > 1:
+            raise Stop(f"{c.GetName()} has flags {', '.join(flags)}: one scene colour a clip, then run this again.")
+        scene[c.GetUniqueId()] = flags[0] if flags else NO_FLAG
+        if hero_marked(c):
+            marked.setdefault(scene[c.GetUniqueId()], []).append(c)
+    twice = [f"{s}: {', '.join(h.GetName() for h in found)}" for s, found in marked.items() if len(found) > 1]
+    if twice:
+        raise Stop(f"More than one clip with a {HERO_MARKER} marker in a scene. Keep one a scene, then run "
+                   "this again.\n    " + "\n    ".join(twice))
+    order = [s for s in FLAG_COLOURS + (NO_FLAG,) if s in set(scene.values())]
+    if ONLY_SCENES:
+        unknown = [s for s in ONLY_SCENES if s not in order]
+        if unknown:
+            say(f"No clip in scene {scene_labels(unknown)}, skipped. The scenes here: {scene_labels(order)}.")
+        order = [s for s in order if s in ONLY_SCENES]
+        if not order:
+            raise Stop("None of the ticked scenes has a clip: nothing to match.")
+    clips = [c for c in clips if scene[c.GetUniqueId()] in order]
+    say(f"First pass: {len(clips)} clips in {len(order)} scenes. The heroes are picked from the frames "
+        "grabbed for matching.")
+    scene = {c.GetUniqueId(): scene[c.GetUniqueId()] for c in clips}
+    return resolve, project, timeline, fps, {s: marked[s][0] for s in marked}, clips, scene, order
+
+
+def capture_first_pass(project, timeline, fps: int, clips: list, scene: dict, order: list, marked: dict,
+                       still_dir: Path, report: list):
+    """Frames of every clip (shot and scene layers off) from the frame cache or grabbed now, the
+    heroes picked from them, then each hero grabbed once more with its Linear node on, which is
+    what its scene is matched to. Its frame with the node off measures that node. Returns
+    stills [(name, path, is_hero)], targets {name: (item, node)}, colours {name: scene},
+    hero_off {name: path}."""
+    cache = FrameCache(project, timeline)
+    stills, targets, colours, seen, names = [], {}, {}, {}, {}
+    skin_finder = SkinFinder()
+    if skin_finder.reason:
+        say(f"  Faces: off, {skin_finder.reason}. Heroes are picked on level only.")
+    try:
+        progress = Progress("Capture", len(clips))
+        for n, item in enumerate(sorted(clips, key=lambda c: c.GetStart()), 1):
+            if n > 1:
+                progress.step(n - 1)
+            name = f"{n:02d}_{item.GetName()}"
+            node = linear_node(item)
+            if node is None:
+                report.append(f"  {name}: skipped, needs exactly one node labelled {LINEAR_LABEL} in layer {LINEAR_LAYER}")
+                continue
+            path, encoded, problems = cache.frames(project, timeline, item, fps)
+            colours[name] = scene[item.GetUniqueId()]
+            report.append(f"  {name}: {LINEAR_LABEL} is node {node} of layer {LINEAR_LAYER}"
+                          + (f"; {'; '.join(problems)}" if problems else ""))
+            if path is None:
+                continue
+            stills.append([name, path, False])
+            targets[name], names[item.GetUniqueId()] = (item, node), name
+            small = shrink(encoded, PICK_SIZE)
+            seen[name] = (float(small.mean()), skin_finder.face_share(small))
+        progress.step(len(clips))
+    finally:
+        skin_finder.close()
+        cache.save()
+    say(f"  Frames: {cache.report()}.")
+
+    heroes = {}
+    for s in order:
+        members = [x[0] for x in stills if colours[x[0]] == s]
+        if s in marked and marked[s].GetUniqueId() in names:
+            heroes[s] = names[marked[s].GetUniqueId()]
+            say(f"  Scene {scene_label(s)}: hero {targets[heroes[s]][0].GetName()} ({HERO_MARKER} marker)")
+        elif members:
+            hero, why = pick_hero([(seen[m][0], seen[m][1], targets[m][0], m) for m in members])
+            heroes[s] = hero
+            say(f"  Scene {scene_label(s)}: hero {targets[hero][0].GetName()} ({why})")
+        else:
+            say(f"  Scene {scene_label(s)}: no frame could be read, left as it is")
+    if not heroes:
+        raise Stop("No hero could be picked: nothing to match against.")
+
+    hero_off = {}
+    for s, name in heroes.items():
+        item, node = targets[name]
+        graded = still_dir / f"{name}.tif"
+        problems = export_ungraded_still(project, timeline, item, fps, graded, node, extras=True, size=CAPTURE_SIZE)
+        entry = next(x for x in stills if x[0] == name)
+        if graded.exists():
+            hero_off[name] = entry[1]
+            entry[1], entry[2] = graded, True
+        else:
+            report.append(f"  {name}: hero, could not grab it with its {LINEAR_LABEL} node on"
+                          + (f" ({'; '.join(problems)})" if problems else ""))
+    return [tuple(x) for x in stills], targets, colours, hero_off
+
+
+PLAN_NAME = "first_pass_plan.json"
+PLAN_MAX_HOURS = 48        # an older Preview is not reused by First Pass Apply
+PLAN_HERO_DRIFT = 0.05     # stops: a hero's Linear node moved more than this since the Preview, so redo
+
+
+def save_plan(out_dir: Path, project, timeline, runs, targets: dict, colours: dict) -> None:
+    """What First Pass Apply needs to write a Preview's values without capturing again."""
+    scenes = {}
+    for rows, hero_node, _ in runs:
+        hero = next(r["clip"] for r in rows if r["note"] == "hero")
+        scenes[colours[hero]] = {
+            "hero_id": targets[hero][0].GetUniqueId(), "hero": hero, "hero_node": hero_node,
+            "rows": [{"id": targets[r["clip"]][0].GetUniqueId(), "clip": r["clip"], "note": r["note"],
+                      "gain": None if r["gain"] is None else [round(float(g), 5) for g in r["gain"]]}
+                     for r in rows if r["clip"] in targets]}
+    with open(out_dir / PLAN_NAME, "w") as f:
+        json.dump({"project": project.GetName(), "timeline": timeline.GetName(),
+                   "made": datetime.datetime.now().isoformat(timespec="seconds"),
+                   "layer": LINEAR_LAYER, "label": LINEAR_LABEL, "scenes": scenes}, f, indent=1)
+
+
+def latest_plan(project, timeline) -> tuple[Path, dict] | None:
+    if not OUT_ROOT.is_dir():
+        return None
+    cutoff = datetime.datetime.now() - datetime.timedelta(hours=PLAN_MAX_HOURS)
+    for path in sorted(OUT_ROOT.glob(f"*/{PLAN_NAME}"), reverse=True):   # run folders are named by time
+        try:
+            plan = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if (plan.get("project"), plan.get("timeline")) != (project.GetName(), timeline.GetName()):
+            continue
+        if plan.get("layer") != LINEAR_LAYER or plan.get("label") != LINEAR_LABEL:
+            continue
+        if datetime.datetime.fromisoformat(plan["made"]) < cutoff:
+            return None
+        return path.parent, plan
+    return None
+
+
+def apply_from_plan(confirmed: bool) -> bool:
+    """First Pass Apply from the last First Pass Preview of this timeline: same Gains, nothing
+    captured again. Used only when every scene asked for was in that Preview, with the same
+    clips, and each hero's Linear node still measures as it did. Returns False to do it all."""
+    resolve, project, timeline, fps = open_timeline()
+    found = latest_plan(project, timeline)
+    if not found:
+        return False
+    run_dir, plan = found
+    scene, items = {}, {}
+    for c in timeline_clips(timeline):
+        if linear_node(c) is None:
+            continue
+        flags = c.GetFlagList() or []
+        if len(flags) > 1:
+            return False   # the full run stops with the reason
+        items[c.GetUniqueId()] = c
+        scene[c.GetUniqueId()] = flags[0] if flags else NO_FLAG
+    wanted = [s for s in FLAG_COLOURS + (NO_FLAG,) if s in set(scene.values())
+              and (not ONLY_SCENES or s in ONLY_SCENES)]
+    made = plan["made"].replace("T", " ")[:16]
+    missing = [s for s in wanted if s not in plan["scenes"]]
+    if missing:
+        say(f"The Preview of {made} did not cover scene {scene_labels(missing)}: matching from scratch.")
+        return False
+    changed = [s for s in wanted
+               if {r["id"] for r in plan["scenes"][s]["rows"]} != {i for i, v in scene.items() if v == s}]
+    if changed:
+        say(f"Scene {scene_labels(changed)} changed since the Preview of {made} (clips added, removed or "
+            "reflagged): matching from scratch.")
+        return False
+    say(f"First Pass APPLY from the Preview of {made} ({run_dir.name}): its values, nothing captured again.")
+    still_dir = run_dir / "_check"
+    still_dir.mkdir(exist_ok=True)
+    try:
+        # A hero regraded since the Preview would make every value of its scene stale
+        for s in wanted:
+            entry = plan["scenes"][s]
+            hero = items.get(entry["hero_id"])
+            node = linear_node(hero) if hero else None
+            if node is None or not entry["hero_node"]:
+                continue
+            graded = still_dir / f"_hero_{s.replace(' ', '_')}.tif"
+            export_ungraded_still(project, timeline, hero, fps, graded, node, size=CAPTURE_SIZE)
+            now = (measure_hero_node(project, timeline, hero, fps, node, load_still(graded),
+                                     still_dir / "_hero_off.tif", CAPTURE_SIZE) if graded.exists() else None)
+            before = entry["hero_node"]
+            if now is None or abs(np.log2(luma(np.array(now["gain"])) / luma(np.array(before["gain"])))) > PLAN_HERO_DRIFT \
+                    or np.abs(np.array(now["power"]) - np.array(before["power"])).max() > 0.02:
+                say(f"The hero of scene {scene_label(s)} ({entry['hero']}) was regraded since the Preview: matching from scratch.")
+                return False
+        runs, targets = [], {}
+        for s in wanted:
+            entry = plan["scenes"][s]
+            rows = []
+            for r in entry["rows"]:
+                item = items[r["id"]]
+                targets[r["clip"]] = (item, linear_node(item))
+                rows.append({"clip": r["clip"], "note": r["note"],
+                             "gain": None if r["gain"] is None else np.array(r["gain"])})
+            runs.append((s, rows, entry["hero_node"]))
+        count = sum(1 for _, rows, _ in runs for r in rows if r["gain"] is not None and r["note"] != "hero")
+        out_dir = OUT_ROOT / (datetime.datetime.now().strftime("%Y%m%d_%H%M%S") + "_apply")
+        if not (confirmed or confirm_write(resolve, count, f"{len(runs)} scenes, heroes of the Preview")):
+            say("\n  Cancelled: nothing written.")
+            return True
+        with write_on_color_page():
+            for s, rows, hero_node in runs:
+                write_gains(rows, targets, out_dir / s.replace(" ", "_"), hero_node)
+        # Check a few shots a scene on the image, not all: the values were checked in the Preview
+        for s, rows, hero_node in runs:
+            sample = [r for r in rows if r["gain"] is not None and r["note"] != "hero"][:2]
+            stills = {}
+            for r in sample:
+                item, _ = targets[r["clip"]]
+                path = still_dir / f"_off_{len(stills)}_{s.replace(' ', '_')}.tif"
+                export_ungraded_still(project, timeline, item, fps, path, size=CAPTURE_SIZE)
+                if path.exists():
+                    stills[r["clip"]] = path
+            verify_written(project, timeline, fps, sample, targets, stills, hero_node, still_dir, CAPTURE_SIZE)
+    finally:
+        shutil.rmtree(still_dir, ignore_errors=True)
+    say(f"\n  Written: from the Preview in {run_dir}")
+    return True
+
+
+def run_in_resolve(apply: bool = False, confirmed: bool = False, first_pass: bool = False) -> int:
+    """confirmed: the host already asked before writing (MagicScript's destructive tick).
+    first_pass: the whole timeline, scenes and heroes as open_first_pass() reads them."""
+    if first_pass and apply and apply_from_plan(confirmed):
+        return 0
+    if first_pass:
+        resolve, project, timeline, fps, marked, clips, scene_flag, scene_order = open_first_pass()
+        hero_items = []
+    else:
+        resolve, project, timeline, fps, hero_items, clips = open_scene()
+        scene_flag = scenes_by_flag(clips, hero_items)
     hero_ids = {h.GetUniqueId() for h in hero_items}
-    scene_flag = scenes_by_flag(clips, hero_items)
-    if scene_flag:
+    if scene_flag and not first_pass:
         loose = [c.GetName() for c in clips if c.GetUniqueId() not in scene_flag]
         clips = [c for c in clips if c.GetUniqueId() in scene_flag]
         if loose:
             say(f"Left as they are, no scene flag: {', '.join(loose)}")
-    hero_text = (f"hero {hero_items[0].GetName()}" if len(hero_items) == 1
+    hero_text = (f"{len(scene_order)} scenes by flag colour, one hero picked for each" if first_pass
+                 else f"hero {hero_items[0].GetName()}" if len(hero_items) == 1
                  else f"{len(hero_items)} scenes by flag colour, heroes flagged {HERO_FLAG}" if scene_flag
                  else f"{len(hero_items)} heroes flagged {HERO_FLAG}")
     clean_old_runs()
-    resolve.OpenPage("color")
     start_tc = timeline.GetCurrentTimecode()
     out_dir = OUT_ROOT / datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     still_dir = out_dir / "stills"
@@ -1053,8 +1645,12 @@ def run_in_resolve(apply: bool = False, confirmed: bool = False) -> int:
     else:
         say(f"Shot match preview: {len(clips)} clips, {hero_text}. Nothing is written to the grade.")
 
-    stills, report, targets, colours = [], [], {}, {}
+    stills, report, targets, colours, hero_off = [], [], {}, {}, {}
     try:
+        if first_pass:
+            stills, targets, colours, hero_off = capture_first_pass(
+                project, timeline, fps, clips, scene_flag, scene_order, marked, still_dir, report)
+            clips = []   # captured above
         progress = Progress("Capture", len(clips))
         for n, item in enumerate(sorted(clips, key=lambda c: c.GetStart()), 1):
             if n > 1:
@@ -1067,14 +1663,15 @@ def run_in_resolve(apply: bool = False, confirmed: bool = False) -> int:
             path = still_dir / f"{name}.tif"
             is_hero = item.GetUniqueId() in hero_ids
             problems = export_ungraded_still(project, timeline, item, fps, path, node if is_hero else None,
-                                             extras=True)
+                                             extras=True, size=CAPTURE_SIZE)
             colours[name] = scene_flag.get(item.GetUniqueId()) or item.GetClipColor() or ""
             report.append(f"  {name}: {LINEAR_LABEL} is node {node} of layer {LINEAR_LAYER}"
                           + (f"; {'; '.join(problems)}" if problems else ""))
             if path.exists():
                 stills.append((name, path, is_hero))
                 targets[name] = (item, node)
-        progress.step(len(clips))
+        if clips:
+            progress.step(len(clips))
     finally:
         timeline.SetCurrentTimecode(start_tc)
     say("\n".join(report))
@@ -1089,7 +1686,12 @@ def run_in_resolve(apply: bool = False, confirmed: bool = False) -> int:
         extra_format = (f"; {len(extra)} more frames a clip, {extra[0].shape[1]}x{extra[0].shape[0]}, "
                         f"{extra[0].dtype}" if extra else "")
         say(f"\n  Still format: {sample.shape[1]}x{sample.shape[0]}, {sample.dtype}{extra_format}")
-        if len(heroes) == 1:
+        if scene_flag:   # a flagged scene whose hero gave no still has nothing to match against
+            lost = sorted({colours[n] for n, _, _ in stills} - {colours[h] for h in heroes})
+            if lost:
+                say(f"  No still of the hero of scene {scene_labels(lost)}: left as they are.")
+                stills = [x for x in stills if colours[x[0]] not in lost]
+        if len(heroes) == 1 and not first_pass:
             scenes = {heroes[0]: [(n, p) for n, p, _ in stills]}
             assigned = {}
         else:
@@ -1106,16 +1708,25 @@ def run_in_resolve(apply: bool = False, confirmed: bool = False) -> int:
         for k, (hero_name, members) in enumerate(scenes.items(), 1):
             item, node = targets[hero_name]
             flag = f" ({colours[hero_name]})" if scene_flag else ""
-            if len(heroes) > 1:
+            if first_pass:
+                say(f"\n  Scene {scene_label(colours[hero_name])}, {k} of {len(scenes)}: hero {hero_name}, "
+                    f"{len(members) - 1} shots")
+            elif len(heroes) > 1:
                 say(f"\n  Scene {k} of {len(scenes)}{flag}: hero {hero_name}, {len(members) - 1} shots")
             hero_node = measure_hero_node(project, timeline, item, fps, node, load_still(paths[hero_name]),
-                                          still_dir / f"_hero_off_{k}.tif")
-            scene_dir = (out_dir if len(heroes) == 1
-                         else out_dir / (f"scene_{k:02d}_{colours[hero_name]}" if scene_flag else f"scene_{k:02d}"))
+                                          still_dir / f"_hero_off_{k}.tif", CAPTURE_SIZE,
+                                          off=hero_off.get(hero_name))
+            scene_dir = (out_dir if len(heroes) == 1 and not first_pass
+                         else out_dir / (f"scene_{scene_label(colours[hero_name]).split()[0].zfill(2)}_"
+                                         f"{colours[hero_name].replace(' ', '_')}" if first_pass
+                                         else f"scene_{k:02d}_{colours[hero_name].replace(' ', '_')}" if scene_flag
+                                         else f"scene_{k:02d}"))
             rows = match_stills(members, hero_name, scene_dir, hero_node,
                                 {n: how for n, (_, how) in assigned.items()})
             print_table(rows, hero_node)
             runs.append((rows, hero_node, scene_dir))
+        if first_pass and not apply:
+            save_plan(out_dir, project, timeline, runs, targets, colours)
         if apply:
             # A shot whose hero is a close call is not written: a wrong hero is worse than none
             unsure = [n for n, (_, how) in assigned.items() if how.startswith("check its hero")]
@@ -1126,9 +1737,11 @@ def run_in_resolve(apply: bool = False, confirmed: bool = False) -> int:
             count = sum(1 for rows, _, _ in runs for r in rows
                         if r["gain"] is not None and r["note"] != "hero" and r["clip"] in targets)
             if confirmed or confirm_write(resolve, count, hero_text):
+                with write_on_color_page():
+                    for rows, hero_node, scene_dir in runs:
+                        write_gains(rows, targets, scene_dir, hero_node)
                 for rows, hero_node, scene_dir in runs:
-                    write_gains(rows, targets, scene_dir, hero_node)
-                    verify_written(project, timeline, fps, rows, targets, paths, hero_node, still_dir)
+                    verify_written(project, timeline, fps, rows, targets, paths, hero_node, still_dir, CAPTURE_SIZE)
             else:
                 say("\n  Cancelled: nothing written.")
     finally:
@@ -1137,13 +1750,177 @@ def run_in_resolve(apply: bool = False, confirmed: bool = False) -> int:
     return 0
 
 
-def measure_hero_node(project, timeline, hero, fps: int, node: int, graded: np.ndarray, path: Path) -> dict | None:
-    """Gain and Gamma of the hero's Linear node: one more export of the hero with it off."""
-    start_tc = timeline.GetCurrentTimecode()
+def pick_hero(seen: list) -> tuple:
+    """(hero name, why) from [(level, face share, clip, name)] of one scene. Shots with a face
+    come first, the third of them where the face is biggest: among those (all shots when none
+    has a face), the camera with the most such shots, and of that camera the shot whose level
+    is the middle one."""
+    rows = []
+    for level, face, clip, name in seen:
+        title = clip.GetName() or ""
+        family = re.match(r"[A-Za-z]+", title)   # C4567.MP4, DJI_..., GS01...: the letters name the camera
+        rows.append((level, face, camera_tag(title) or (family.group(0).upper() if family else ""), name))
+    faces = sorted((x for x in rows if x[1] >= FACE_SHARE), key=lambda x: -x[1])
+    # The third of the face shots where the face is biggest: a figure far away is no reference
+    pool = faces[:max(1, -(-len(faces) // 3))] or rows
+    count: dict = {}
+    for x in pool:
+        count[x[2]] = count.get(x[2], 0) + 1
+    main = max(count, key=count.get)
+    pool = sorted((x for x in pool if x[2] == main), key=lambda x: x[0])
+    return (pool[len(pool) // 2][3],
+            f"{len(faces)} of {len(rows)} shots show a face" if faces else "no face in this scene")
+
+
+REPLACE_FLAGS = False      # Scene Map: overwrite flags already on the timeline (set from the dialog)
+
+
+LOOK_SIZE = 256   # Scene Map: frame size for each clip's look
+
+
+def shrink(encoded: np.ndarray, size: int) -> np.ndarray:
+    """Block average down to about `size` on the longer edge (what Resolve's maxDimension gave)."""
+    f = max(1, round(max(encoded.shape[:2]) / size))
+    h, w = encoded.shape[0] // f * f, encoded.shape[1] // f * f
+    return encoded[:h, :w].reshape(h // f, f, w // f, f, -1).mean((1, 3))
+
+
+def look_of(encoded: np.ndarray) -> tuple:
+    """(median level, warmth, 3 x 4 zone layout) of a frame, see clip_looks()."""
+    a = shrink(encoded, LOOK_SIZE)
+    y = a @ np.array([0.2126, 0.7152, 0.0722])
+    lo, hi = np.percentile(y, 20), np.percentile(y, 95)
+    mid = a[(y > lo) & (y < hi)]
+    m = (mid.mean(0) if len(mid) else a.reshape(-1, 3).mean(0)) + 1e-4
+    h, w = y.shape
+    layout = []          # 3 x 4 zones: log2 level, log2 red / blue, log2 green / magenta
+    for i in range(3):
+        for j in range(4):
+            z = a[i * h // 3:(i + 1) * h // 3, j * w // 4:(j + 1) * w // 4].reshape(-1, 3).mean(0) + 1e-3
+            zy = float(z @ np.array([0.2126, 0.7152, 0.0722]))
+            layout += [float(np.log2(zy)), float(np.log2(z[0] / z[2])),
+                       float(np.log2(z[1] / np.sqrt(z[0] * z[2])))]
+    return float(np.median(y)), float(np.log2(m[0] / m[2])), layout
+
+
+def clip_looks(items: dict, clips: list, cache: FrameCache, project, timeline, fps: int) -> dict:
+    """{clip id: (median level, warmth, layout)} from each clip's middle frame, small: warmth is
+    log2(red / blue) of the mid-tones. Day street, shop, night bar: the scene map splits and joins
+    scenes on it (_timeline_inventory.split_by_look, cap_scenes). The frame is the one First Pass
+    solves on (shot and scene layers off), grabbed once into the frame cache so First Pass does
+    not grab it again."""
+    looks, progress = {}, Progress("Grabbing each clip", len(clips))
+    for n, c in enumerate(clips, 1):
+        item = items.get((c["track"], c["index"]))
+        if item is not None and item.GetMediaPoolItem() is not None:
+            _, encoded, _ = cache.frames(project, timeline, item, fps)
+            if encoded is not None:
+                looks[c["id"]] = look_of(encoded)
+        progress.step(n)
+    return looks
+
+
+def run_scene_map(confirmed: bool = False, limit: int = len(FLAG_COLOURS) + 1) -> int:
+    """Scenes for the whole timeline, written as flags: one colour a scene (at most 16) and the
+    smallest scene left with no flag. Scenes come from the footage itself
+    (_timeline_inventory.py: recordings, shooting time, the cut). Without `confirmed` it only
+    prints the map. With it, the flags of every clip of the enabled tracks are replaced, and
+    the hero markers an earlier build added are removed."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import _timeline_inventory as inventory_tools
+    resolve, project, timeline, fps = open_timeline()
+    tracks = [t for t in range(1, (timeline.GetTrackCount("video") or 0) + 1) if timeline.GetIsTrackEnabled("video", t)]
+    items = {(t, i): item for t in tracks for i, item in enumerate(timeline.GetItemListInTrack("video", t) or [])}
+    say(f"Scene map: reading {len(items)} clips on {len(tracks)} tracks.")
+    inventory = inventory_tools.read_timeline(timeline)
+    inventory["clips"] = [c for c in inventory["clips"] if (c["track"], c["index"]) in items]
+    cache = FrameCache(project, timeline)
     try:
-        problems = export_ungraded_still(project, timeline, hero, fps, path)
+        looks = clip_looks(items, inventory["clips"], cache, project, timeline, fps)
     finally:
-        timeline.SetCurrentTimecode(start_tc)
+        cache.save()
+    say(f"  Frames: {cache.report()}. First Pass reuses them for {FRAME_CACHE_HOURS} h.")
+    # Look first, cut second, clock last (Ismael, 2026-11-12): the clock and the cut give a first
+    # map, the look splits and joins its scenes, then each clip settles where it looks best
+    clock = {c["id"]: c["scene"] for c in
+             inventory_tools.build_scene_map(json.loads(json.dumps(inventory)), use_cut=False)["clips"]}
+    scene_map = inventory_tools.smooth_by_cut(inventory_tools.build_scene_map(inventory))
+    scene_map = inventory_tools.cap_scenes(inventory_tools.split_by_look(scene_map, looks), limit, looks)
+    scene_map = inventory_tools.refine_by_look(scene_map, looks, clock)
+    members: dict = {}
+    for c in scene_map["clips"]:
+        if c["scene"]:
+            members.setdefault(c["scene"], []).append(c)
+    by_size = sorted(members, key=lambda s: -len(members[s]))
+    unflagged = by_size[-1] if len(by_size) > len(FLAG_COLOURS) else None   # 16 colours: the smallest goes without
+    colour, free = {}, list(FLAG_COLOURS)
+    for s in sorted(members):
+        colour[s] = NO_FLAG if s == unflagged else free.pop(0)
+    # Renumber to Ismael's numbering: scene N = Nth flag colour, the unflagged one is 17
+    number = {s: int(scene_label(colour[s]).split()[0]) for s in members}
+    for c in scene_map["clips"]:
+        if c["scene"]:
+            c["scene"] = number[c["scene"]]
+    members = {number[s]: m for s, m in members.items()}
+    colour = {number[s]: v for s, v in colour.items()}
+
+    out_dir = OUT_ROOT / ("scene_map_" + datetime.datetime.now().strftime("%Y%m%d_%H%M%S"))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    lines = [f"{timeline.GetName()}: {len(members)} scenes"]
+    for s in sorted(members):
+        cameras: dict = {}
+        for c in members[s]:
+            cameras[c["camera"]] = cameras.get(c["camera"], 0) + 1
+        lines.append(f"  Scene {s:2d}  {colour[s]:9s} {len(members[s]):4d} clips  "
+                     + ", ".join(f"{k} x{n}" for k, n in sorted(cameras.items(), key=lambda x: -x[1])))
+    aside = [c for c in scene_map["clips"] if not c["scene"]]
+    if aside:
+        lines.append(f"  Left alone (reference or no media): {', '.join(str(c['name']) for c in aside)}")
+    say("\n".join(lines))
+    for c in scene_map["clips"]:
+        c["flag"] = colour.get(c["scene"], "")
+    with open(out_dir / "scene_map.json", "w") as f:
+        json.dump({"timeline": timeline.GetName(), "colours": {str(s): v for s, v in colour.items()},
+                   "clips": scene_map["clips"], "merges": scene_map["merges"]}, f, indent=1)
+    with open(out_dir / "scene_map.txt", "w") as f:
+        f.write("\n".join(lines) + "\n")
+    if not confirmed:
+        say(f"\n  Nothing written to the timeline. Saved: {out_dir}")
+        return 0
+
+    already = sum(1 for item in items.values() if item.GetFlagList())
+    if already and not REPLACE_FLAGS:
+        raise Stop(f"{already} clips already carry flags, so nothing was written. Tick \"Replace existing flags\" "
+                   f"to overwrite them with this map (it is saved in {out_dir}).")
+    flagged = refused = 0
+    for c in scene_map["clips"]:
+        item = items[(c["track"], c["index"])]
+        item.ClearFlags("All")
+        while item.DeleteMarkerByCustomData(HERO_MARKER_DATA):
+            pass
+        if c["scene"] and colour[c["scene"]] != NO_FLAG:
+            if item.AddFlag(colour[c["scene"]]):
+                flagged += 1
+            else:
+                refused += 1
+    say(f"\n  Flags written on {flagged} clips" + (f", REFUSED on {refused}" if refused else "")
+        + f".\n  Saved: {out_dir}")
+    return 0
+
+
+def measure_hero_node(project, timeline, hero, fps: int, node: int, graded: np.ndarray, path: Path,
+                      size: int | None = None, off: Path | None = None) -> dict | None:
+    """Gain and Gamma of the hero's Linear node: one more export of the hero with it off, or
+    `off` when that frame was grabbed already (First Pass: the frame cache)."""
+    problems = []
+    if off is not None and off.exists():
+        path = off
+    else:
+        start_tc = timeline.GetCurrentTimecode()
+        try:
+            problems = export_ungraded_still(project, timeline, hero, fps, path, size=size)
+        finally:
+            timeline.SetCurrentTimecode(start_tc)
     m = measure_node(load_still(path), graded) if path.exists() else None
     if m is None:
         say("  Hero's Linear node: could not be measured" + (f" ({'; '.join(problems)})" if problems else "")
@@ -1160,7 +1937,6 @@ def run_collect(final: bool = False) -> int:
     grade lines up (faces, surfaces), not only the first pass."""
     resolve, project, timeline, fps, (hero,), clips = open_scene(flags=False)
     clean_old_runs()
-    resolve.OpenPage("color")
     start_tc = timeline.GetCurrentTimecode()
     out_dir = OUT_ROOT / ("collect_" + datetime.datetime.now().strftime("%Y%m%d_%H%M%S"))
     still_dir, graded_dir = out_dir / "stills", out_dir / "_graded"
@@ -1267,25 +2043,41 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--stills", type=Path, help="match exported stills offline instead of driving Resolve")
     parser.add_argument("--bench", type=Path, nargs="+", help="score the solver on folders saved by Collect")
     # MagicScript runs this file in a separate ResolvePython, connected to Resolve, with its dialog's settings
-    parser.add_argument("--resolve", choices=("preview", "apply", "collect", "collect_final"),
+    parser.add_argument("--resolve", choices=("preview", "apply", "collect", "collect_final", "scene_map",
+                                              "first_pass_preview", "first_pass_apply"),
                         help="drive Resolve in this mode")
     parser.add_argument("--layer", type=int, help=f"layer of the Linear node (default {LINEAR_LAYER})")
     parser.add_argument("--label", help=f"label of the node to measure and write (default {LINEAR_LABEL})")
     parser.add_argument("--out", type=Path, help=f"output folder (default {OUT_ROOT})")
     parser.add_argument("--no-keep-light", action="store_true", help="close the whole gap to the hero")
     parser.add_argument("--hero-flag", help=f"flag colour of the heroes when several scenes run at once (default {HERO_FLAG})")
+    parser.add_argument("--scenes", help="first pass: only these scenes, flag colours separated by commas "
+                                         f"('{NO_FLAG}' for the unflagged one); all scenes when left out")
+    parser.add_argument("--recapture", action="store_true", help="grab every clip again, ignore the frames "
+                                                                 "Scene Map or an earlier run kept")
+    parser.add_argument("--replace-flags", action="store_true", help="scene map: overwrite flags already set")
     parser.add_argument("--confirmed", action="store_true", help="apply without the confirm window: the caller asked")
     args = parser.parse_args(argv)
     configure(args.layer, args.label, args.out, False if args.no_keep_light else None, args.hero_flag)
+    global REPLACE_FLAGS, RECAPTURE
+    REPLACE_FLAGS, RECAPTURE = args.replace_flags, args.recapture
+    if args.scenes and args.scenes.strip():
+        global ONLY_SCENES
+        names = {c.lower(): c for c in FLAG_COLOURS + (NO_FLAG,)}
+        ONLY_SCENES = tuple(names.get(x.strip().lower(), x.strip()) for x in args.scenes.split(",") if x.strip())
     try:
         if args.stills:
             return run_offline(args.stills)
         if args.bench:
             return run_bench(args.bench)
         if args.resolve:
-            if args.resolve.startswith("collect"):
-                return run_collect(final=args.resolve == "collect_final")
-            return run_in_resolve(apply=args.resolve == "apply", confirmed=args.confirmed)
+            with on_edit_page():
+                if args.resolve.startswith("collect"):
+                    return run_collect(final=args.resolve == "collect_final")
+                if args.resolve == "scene_map":
+                    return run_scene_map(confirmed=args.confirmed)
+                return run_in_resolve(apply=args.resolve.endswith("apply"), confirmed=args.confirmed,
+                                      first_pass=args.resolve.startswith("first_pass"))
         # The same file does three jobs, picked by the name it is saved under in the Scripts
         # folder. The Scripts menu does not set __file__, but the code object knows its file.
         stem = Path(main.__code__.co_filename).stem.lower()

@@ -121,6 +121,8 @@ class Resolve:
 
     def OpenPage(self, page): return True
 
+    def GetCurrentPage(self): return "color"
+
 
 CONFIRM_WRITE = shot_match.confirm_write   # the real one, before setUp patches it
 

@@ -54,16 +54,20 @@ R/G/B only, in the node labelled `Linear` at the head of layer 3.
 
 ### In MagicScript (where it lives)
 
-One script, **Shot match to the hero** (Colour), with a Mode box: Preview, Apply, Collect or
-Collect Final.
-The layer, node label, output folder, hero flag colour and "keep part of a big light difference" are boxes in
-its dialog. Build it from this repo, never edit the copies:
+One script, **ShotMatch** (Colour), with a Mode box: Scene Map, First Pass Preview, First Pass
+Apply, Collect or Collect Final. Scene Map gives each scene of the timeline its own flag colour
+(on a timeline that already has flags, only when "Replace existing flags" is ticked). First
+Pass picks a hero in each flagged scene and matches every other shot to it; Preview writes
+nothing, Apply writes Gain into each shot's Linear node. Collect and Collect Final measure a
+scene matched by hand. The layer, node label, output folder, scenes to run and "Recapture
+frames" are boxes in its dialog.
+Build it from this repo, never edit the copies:
 
 ```
-python magicscript/build.py      # -> dist/magicscript/Colour/shot_match.py + _shot_match_engine.py
+python magicscript/build.py      # -> dist/magicscript/Colour/: shot_match.py, _shot_match_engine.py, _timeline_inventory.py
 ```
 
-Copy both files into
+Copy the three files into
 `%APPDATA%\Blackmagic Design\DaVinci Resolve\Support\MagicScript\scripts\Colour\` and press
 Reload. MagicScript skips files starting with `_`, so the engine (a copy of `shot_match.py`) is
 not listed. The script installs numpy, tifffile, Pillow and MediaPipe into MagicScript's

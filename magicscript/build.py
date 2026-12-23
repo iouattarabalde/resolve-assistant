@@ -3,8 +3,9 @@
 
   python magicscript/build.py [OUT]      (default: dist/magicscript)
 
-Writes OUT/Colour/shot_match.py (the MagicScript script, stamped with the commit) and
-OUT/Colour/_shot_match_engine.py (a copy of shot_match.py). Copy the Colour folder's two files
+Writes OUT/Colour/shot_match.py (the MagicScript script, stamped with the commit),
+OUT/Colour/_shot_match_engine.py (a copy of shot_match.py) and OUT/Colour/_timeline_inventory.py
+(a copy of timeline_inventory.py, which Scene Map uses). Copy the Colour folder's three files
 into %APPDATA%\\Blackmagic Design\\DaVinci Resolve\\Support\\MagicScript\\scripts\\Colour\\ and press
 Reload in the MagicScript window. Edit the repo files, never the copies.
 """
@@ -30,9 +31,10 @@ def build(out: Path) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "shot_match.py").write_text(script.replace('BUILD = "dev"', f'BUILD = "{commit}"', 1), encoding="utf-8")
     (folder / "_shot_match_engine.py").write_bytes((ROOT / "shot_match.py").read_bytes())
+    (folder / "_timeline_inventory.py").write_bytes((ROOT / "timeline_inventory.py").read_bytes())
     return folder
 
 
 if __name__ == "__main__":
     folder = build(Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "dist" / "magicscript")
-    print(f"Built {folder / 'shot_match.py'} and {folder / '_shot_match_engine.py'}")
+    print(f"Built shot_match.py, _shot_match_engine.py and _timeline_inventory.py in {folder}")
