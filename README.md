@@ -71,6 +71,31 @@ folder named ref, reference or offline.
 python -m unittest tests.test_prep_report -v
 ```
 
+## archive_copy.py
+
+Copies a finished project to an archive drive and proves the copy is complete. It never deletes
+and never overwrites : clearing the source stays a manual decision.
+
+```
+python archive_copy.py copy PROJECT ARCHIVE_ROOT
+python archive_copy.py verify ARCHIVED_PROJECT
+python archive_copy.py compare A B
+```
+
+`copy` writes each file under a temporary name, re-reads it, then gives it its real name. The
+checksums go in `_CHECKSUMS.b2` inside the archived project. A stopped run continues with the same
+command. `verify` re-reads an archive years later. `compare` says whether everything in A is also
+in B, for a copy made by another tool ; `--quick` checks names and sizes only and misses
+corruption. Exit codes : 0 complete, 1 problem, 2 could not run.
+
+**Limits.** The re-read right after a copy may come from memory rather than the disk : before
+clearing a source, eject the drive, plug it back in and run `verify`. System files (`.DS_Store`,
+`Thumbs.db`, `._*`) are left out. Links are reported as problems, never followed.
+
+```
+python -m unittest tests.test_archive_copy -v
+```
+
 ## shot_match.py
 
 First-pass shot matching on the Color page. Park the playhead on the hero, select the other
