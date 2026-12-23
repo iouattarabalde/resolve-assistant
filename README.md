@@ -119,6 +119,17 @@ been imported in Resolve yet.
 python -m unittest tests.test_cut_compare -v
 ```
 
+## Colo Assistant, the window
+
+`app/Colo Assistant.pyw` runs the scripts above without a terminal : drop a folder or an EDL, press
+*Lancer*, read the report. The window is in French. It needs PySide6 (`pip install PySide6`) and
+holds no rule of its own : it builds the command and shows the script's report. A script that could
+not run is shown as such, never as a result.
+
+```
+python -m unittest tests.test_app -v
+```
+
 ## shot_match.py
 
 First-pass shot matching on the Color page. Park the playhead on the hero, select the other

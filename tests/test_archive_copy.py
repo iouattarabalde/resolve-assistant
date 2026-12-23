@@ -67,6 +67,24 @@ class ArchiveCopy(unittest.TestCase):
         clip.unlink()
         self.assertIn("missing", self.go("verify", self.dst)[1])
 
+    def test_compare_accepts_a_name_written_by_a_mac(self):
+        mac = self.root / "mac"
+        mac.mkdir()
+        (mac / "e\u0301te\u0301.mov").write_bytes(b"1")
+        (self.arc / "\u00e9t\u00e9.mov").write_bytes(b"1")
+        self.assertEqual(self.go("compare", mac, self.arc)[0], 0)
+
+    def test_verify_does_not_call_an_interrupted_copy_intact(self):
+        self.go("copy", self.src, self.arc)
+        (self.dst / "late.mov").write_bytes(b"1")
+        code, text = self.go("verify", self.dst)
+        self.assertEqual(code, 1, text)
+        self.assertIn("late.mov : no checksum", text)
+        (self.dst / "late.mov").rename(self.dst / ("late.mov" + ac.PART))
+        code, text = self.go("verify", self.dst)
+        self.assertEqual(code, 1, text)
+        self.assertIn("interrupted copy", text)
+
     def test_never_overwrites(self):
         self.go("copy", self.src, self.arc)
         (self.src / "01_PROJET/é à.drp").write_bytes(b"newer version")

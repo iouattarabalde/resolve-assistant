@@ -18,6 +18,7 @@ import hashlib
 import os
 import shutil
 import sys
+import unicodedata
 from pathlib import Path
 
 MANIFEST = "_CHECKSUMS.b2"       # same line format as b2sum
@@ -73,7 +74,9 @@ def read_manifest(folder: Path) -> dict[str, str]:
     path = folder / MANIFEST
     out: dict[str, str] = {}
     if path.exists():
-        for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        for n, line in enumerate(path.read_text(encoding="utf-8").split("\n"), 1):
+            if not line:
+                continue
             sums, sep, rel = line.partition("  ")
             if not sep or len(sums) != 128:
                 raise RuntimeError(f"{path} : line {n} is damaged")
@@ -163,9 +166,9 @@ def verify(folder: Path, say=print) -> list[str]:
         except OSError as e:
             problems.append(f"{rel} : unreadable ({e})")
     files, listing, _ = scan(folder)
-    extra = [r for r in files if r not in sums]
-    if extra:
-        say(f"{len(extra)} file(s) without a checksum, not verified : " + ", ".join(extra[:5]))
+    problems += [f"{r} : no checksum, not verified (run copy again)" for r in files if r not in sums]
+    problems += [f"{p.relative_to(folder).as_posix()} : left by an interrupted copy (run copy again)"
+                 for p in folder.rglob("*" + PART)]
     return problems + listing
 
 
@@ -174,10 +177,12 @@ def compare(a: Path, b: Path, quick: bool, say=print) -> list[str]:
     fb, listing, _ = scan(b)
     if not fa:
         raise RuntimeError(f"no file found in {a}")
-    lower = {r.lower(): p for r, p in fb.items()}       # Windows drives ignore case
+    # Windows drives ignore case, and a Mac may write é as two characters
+    same = lambda r: unicodedata.normalize("NFC", r).lower()  # noqa: E731
+    lower = {same(r): p for r, p in fb.items()}
     for n, (rel, pa) in enumerate(fa.items(), 1):
         say(f"[{n}/{len(fa)}] {rel}")
-        pb = lower.get(rel.lower())
+        pb = lower.get(same(rel))
         try:
             if pb is None:
                 problems.append(f"{rel} : missing from {b}")

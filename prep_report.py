@@ -172,7 +172,7 @@ def render(r: dict, folder: Path, handles: int) -> str:
     if r["raw"]:
         out.append(f"| RAW, not read by ffprobe | {len(r['raw'])} |")
     out += [f"| Frame sequence {rel(d)} | {n} frames |" for d, n in r["sequences"].items()]
-    out += ["", "Timelines : " + (", ".join(map(rel, r["timelines"])) or "none"),
+    out += ["", "Timelines : " + (", ".join(map(rel, r["timelines"])) or "none"), "",
             "References : " + (", ".join(map(rel, r["refs"])) or "none")]
     if r["work"]:
         out += ["", "## Conform load", "", "| Signal | Count |", "|---|---|"]
