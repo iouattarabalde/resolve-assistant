@@ -7,18 +7,23 @@ check stays in the scripts.
 from __future__ import annotations
 
 import ctypes
+import hashlib
+import json
+import os
 import re
 import sys
 from collections import deque
 from pathlib import Path
 
-from PySide6.QtCore import QProcess, QProcessEnvironment, QSettings, Qt, QUrl
+from PySide6.QtCore import QProcess, QProcessEnvironment, QSettings, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import (QBrush, QColor, QDesktopServices, QFont, QFontDatabase, QIcon,
-                           QTextCharFormat, QTextCursor, QTextDocument, QTextTable)
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout,
-                               QHBoxLayout, QLabel, QLineEdit, QListWidget, QMainWindow,
+                           QPainter, QPixmap, QShowEvent, QTextCharFormat, QTextCursor,
+                           QTextDocument, QTextTable)
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFormLayout,
+                               QHBoxLayout, QLabel, QLineEdit, QListWidget, QHeaderView, QMainWindow,
                                QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSpinBox, QStackedWidget,
-                               QTextBrowser, QVBoxLayout, QWidget)
+                               QTextBrowser, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+                               QWidget)
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
@@ -224,8 +229,334 @@ class ToolPage(QWidget):
                 self.settings.setValue(key, "true" if w.isChecked() else "false")
 
 
+# small dots that name Resolve's marker colors, muted : this page sits next to a picture
+DOTS = {"Blue": "#6f8fb5", "Cyan": "#6fa9ad", "Green": "#7a9f7a", "Yellow": "#b8a560",
+        "Red": "#b06a66", "Pink": "#b5839b", "Purple": "#8f7fab", "Fuchsia": "#a8709b",
+        "Rose": "#b58a8a", "Lavender": "#9a92b5", "Sky": "#8aa9bd", "Mint": "#8ab3a0",
+        "Lemon": "#b5b07a", "Sand": "#a8987c", "Cocoa": "#86705f", "Cream": "#bdb7a5"}
+
+
+class Ticks:
+    """Which notes are done. Kept as hashes, so the client's words are never stored."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.done: dict[str, list[str]] = {}
+        self.broken = False
+        if path.exists():
+            try:
+                self.done = json.loads(path.read_text(encoding="utf-8"))
+            except ValueError:
+                self.broken = True             # never write over a file we could not read
+
+    @staticmethod
+    def name(marker: dict) -> str:
+        return hashlib.sha256(f"{marker['frame']}|{marker['text']}".encode()).hexdigest()[:20]
+
+    def has(self, timeline: str, marker: dict) -> bool:
+        return self.name(marker) in self.done.get(timeline, [])
+
+    def set(self, timeline: str, marker: dict, on: bool) -> bool:
+        if self.broken:
+            return False
+        names = set(self.done.get(timeline, []))
+        (names.add if on else names.discard)(self.name(marker))
+        self.done[timeline] = sorted(names)
+        try:
+            tmp = self.path.with_name(self.path.name + ".tmp")
+            tmp.write_text(json.dumps(self.done, indent=1), encoding="utf-8")
+            os.replace(tmp, self.path)
+        except OSError:
+            return False
+        return True
+
+
+class FollowPage(QWidget):
+    """The client's notes, live beside Resolve. It moves the playhead on a click, nothing else."""
+
+    STATES = {"closed": "Resolve est fermé. J'attends qu'il s'ouvre.",
+              "no_timeline": "Ouvre une timeline dans Resolve.",
+              "rendering": "Rendu en cours. Le suivi reprend après.",
+              "no_api": "L'API de Resolve est introuvable.",
+              "error": "Resolve ne répond pas comme prévu. Je réessaie."}
+
+    def __init__(self, ticks: Ticks):
+        super().__init__()
+        self.ticks = ticks
+        self.timeline = self.uid = ""        # key of the ticks, and Resolve's own id
+        self.markers, self.at, self.clip = [], 0, None
+        self.rest, self.filling, self.closing = b"", False, False
+
+        self.clock = QLabel("--:--:--:--")
+        self.clock.setStyleSheet("font-size: 22px; font-weight: 600;")
+        self.where = QLabel()
+        self.where.setProperty("role", "label")
+        self.state = QLabel(self.STATES["closed"])
+        self.state.setWordWrap(True)
+        self.refresh = QPushButton("Actualiser")
+        self.refresh.setToolTip("Relit le montage, par exemple après avoir déplacé un plan")
+        top = QHBoxLayout()
+        top.setSpacing(16)
+        top.addWidget(self.clock)
+        top.addWidget(self.where, 1)
+        top.addWidget(self.refresh)
+
+        self.todo, self.all = QPushButton("À faire"), QPushButton("Toutes")
+        group = QButtonGroup(self)
+        for b in (self.todo, self.all):
+            b.setCheckable(True)
+            group.addButton(b)
+            b.clicked.connect(self.fill)
+        self.todo.setChecked(True)
+        self.count = QLabel()
+        self.count.setProperty("role", "label")
+        self.back, self.next = QPushButton("Précédente"), QPushButton("Suivante")
+        self.back.setShortcut("Alt+Up")
+        self.next.setShortcut("Alt+Down")
+        self.back.setToolTip("Note à faire précédente (Alt+Haut)")
+        self.next.setToolTip("Note à faire suivante (Alt+Bas)")
+        bar = QHBoxLayout()
+        bar.setSpacing(8)
+        for w in (self.todo, self.all):
+            bar.addWidget(w)
+        bar.addWidget(self.count, 1)
+        for w in (self.back, self.next):
+            bar.addWidget(w)
+
+        self.notes = self.table(["", "Timecode", "Note"], [36, 136])
+        self.notes.setWordWrap(True)
+        self.shot = QLabel()
+        self.shot.setStyleSheet("font-size: 15px; font-weight: 500;")
+        self.info = QLabel()
+        self.info.setProperty("role", "label")
+        self.info.setWordWrap(True)
+        self.same = self.table(["Même plan ailleurs", "Piste"], [152])
+        self.same.setFixedHeight(128)
+
+        box = QVBoxLayout(self)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(12)
+        box.addLayout(top)
+        box.addWidget(self.state)
+        box.addLayout(bar)
+        box.addWidget(self.notes, 1)
+        box.addWidget(self.shot)
+        box.addWidget(self.info)
+        box.addWidget(self.same)
+
+        self.notes.itemClicked.connect(lambda i, col: col and self.go(i.data(0, Qt.UserRole)["frame"]))
+        self.notes.itemActivated.connect(lambda i, _: self.go(i.data(0, Qt.UserRole)["frame"]))
+        self.notes.itemChanged.connect(self.ticked)
+        self.same.itemClicked.connect(lambda i, _: self.go(i.data(0, Qt.UserRole)))
+        self.refresh.clicked.connect(lambda: self.tell({"refresh": True}))
+        self.back.clicked.connect(lambda: self.step(-1))
+        self.next.clicked.connect(lambda: self.step(1))
+
+        self.process = QProcess(self)
+        self.process.setWorkingDirectory(str(REPO))
+        self.process.readyReadStandardOutput.connect(self.read)
+        self.process.finished.connect(self.ended)
+        self.live(False)
+
+    @staticmethod
+    def table(headers: list[str], widths: list[int]) -> QTreeWidget:
+        t = QTreeWidget()
+        t.setHeaderLabels(headers)
+        t.setRootIsDecorated(False)
+        t.setAllColumnsShowFocus(True)
+        t.setSelectionMode(QAbstractItemView.SingleSelection)
+        t.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        t.header().setMinimumSectionSize(24)
+        t.header().setSectionsMovable(False)
+        t.header().setSectionResizeMode(QHeaderView.Fixed)
+        t.header().setStretchLastSection(True)
+        for n, w in enumerate(widths):
+            t.setColumnWidth(n, w)
+        return t
+
+    # the reader runs only while this page is on screen
+    def showEvent(self, e):  # noqa: N802
+        super().showEvent(e)
+        if self.process.state() == QProcess.NotRunning:
+            self.closing = False
+            self.rest = b""
+            self.process.start(str(PYTHON), [str(REPO / "resolve_watch.py")])
+
+    def hideEvent(self, e):  # noqa: N802
+        super().hideEvent(e)
+        if not self.window().isMinimized():
+            self.shut()
+
+    def shut(self):
+        self.closing = True
+        self.process.closeWriteChannel()        # its signal to leave
+        if self.process.state() != QProcess.NotRunning and not self.process.waitForFinished(1000):
+            self.process.kill()
+            self.process.waitForFinished(1000)
+
+    def ended(self, *_):
+        self.live(False)
+        if not self.closing:
+            self.state.setText("Le lecteur de Resolve s'est arrêté. Je le relance.")
+            QTimer.singleShot(2000, lambda: self.isVisible() and self.showEvent(QShowEvent()))
+
+    def tell(self, message: dict):
+        if self.process.state() == QProcess.Running:
+            self.process.write((json.dumps(message) + "\n").encode())
+
+    def go(self, frame: int):
+        self.tell({"goto": frame, "timeline": self.uid})
+
+    def read(self):
+        text = self.rest + bytes(self.process.readAllStandardOutput())
+        *lines, self.rest = text.split(b"\n")
+        for line in lines:
+            try:
+                message = json.loads(line)
+            except ValueError:
+                continue
+            self.take(message)
+
+    def take(self, m: dict):
+        """One message from resolve_watch.py."""
+        if "state" in m:
+            on = m["state"] == "live"
+            self.live(on)
+            if not on:
+                self.state.setText(self.STATES.get(m["state"], "") + (
+                    f"  ({m['detail']})" if m.get("detail") else ""))
+        elif "timeline" in m:
+            self.timeline, self.markers, self.clip = f"{m['project']}/{m['timeline']}", [], None
+            self.uid = m["timeline"]
+            self.where.setText(f"{m['project_name']}  ·  {m['name']}  ·  {m['clips']} plans")
+            self.where.setToolTip(f"Montage lu en {m['seconds']} s")
+            self.fill()
+        elif "markers" in m:
+            self.markers = m["markers"]
+            self.fill()
+        elif "now" in m:
+            now = m["now"]
+            self.at = now["frame"]
+            self.state.setVisible(False)         # an older "Resolve did not go there"
+            self.clock.setText(now["tc"])
+            self.clock.setToolTip(f"Dernière lecture de Resolve : {now['ms']} ms")
+            if "clip" in now:
+                self.clip = now["clip"]
+                self.show_clip()
+            self.point()
+        elif "refused" in m:
+            self.state.setText(f"Resolve n'est pas allé à {m['refused']}. "
+                               "Va sur la page Color ou Edit.")
+            self.state.setVisible(True)
+
+    def live(self, on: bool):
+        self.state.setVisible(not on)
+        for w in (self.refresh, self.back, self.next, self.same):
+            w.setEnabled(on)
+
+    def fill(self):
+        """Draw the notes again, keeping the place in the list."""
+        self.filling = True
+        scroll = self.notes.verticalScrollBar().value()
+        self.notes.clear()
+        done = 0
+        for marker in self.markers:
+            ticked = self.ticks.has(self.timeline, marker)
+            done += ticked
+            if ticked and self.todo.isChecked():
+                continue
+            row = QTreeWidgetItem(["", marker["tc"], marker["text"] or "(marqueur sans texte)"])
+            row.setData(0, Qt.UserRole, marker)
+            row.setCheckState(0, Qt.Checked if ticked else Qt.Unchecked)
+            row.setTextAlignment(1, Qt.AlignLeft | Qt.AlignVCenter)
+            row.setIcon(1, dot(DOTS.get(marker["color"], "#8e8e93")))
+            row.setToolTip(2, marker["text"])
+            if ticked:
+                for c in (1, 2):
+                    row.setForeground(c, QBrush(QColor("#8e8e93")))
+            self.notes.addTopLevelItem(row)
+        self.notes.verticalScrollBar().setValue(scroll)
+        total = len(self.markers)
+        self.count.setText(f"{done} / {total} faites" if total else "Aucun marqueur sur cette timeline")
+        self.filling = False
+        self.wrap()
+        self.point()
+
+    def wrap(self):
+        """Give each note the height of its whole text. The stylesheet stops Qt doing it."""
+        width = self.notes.viewport().width() - self.notes.columnWidth(0) - self.notes.columnWidth(1)
+        for i in range(self.notes.topLevelItemCount()):
+            row = self.notes.topLevelItem(i)
+            text = self.notes.fontMetrics().boundingRect(0, 0, max(80, width - 24), 9999,
+                                                         Qt.TextWordWrap, row.text(2))
+            row.setSizeHint(2, QSize(0, max(28, text.height() + 12)))
+
+    def resizeEvent(self, e):  # noqa: N802
+        super().resizeEvent(e)
+        QTimer.singleShot(0, self.wrap)          # once the columns have their new width
+
+    def ticked(self, row: QTreeWidgetItem, column: int):
+        if self.filling or column:
+            return
+        ok = self.ticks.set(self.timeline, row.data(0, Qt.UserRole), row.checkState(0) == Qt.Checked)
+        if not ok:
+            self.state.setText(f"Coche non enregistrée : {self.ticks.path} est illisible ou bloqué.")
+            self.state.setVisible(True)
+        QTimer.singleShot(0, self.fill)          # not while Qt is still drawing this click
+
+    def current(self) -> dict | None:
+        """The note under the playhead, else the first one in the clip under it."""
+        for m in self.markers:
+            if m["frame"] <= self.at < m["frame"] + m["length"]:
+                return m
+        if self.clip:
+            return next((m for m in self.markers if self.clip["a"] <= m["frame"] < self.clip["b"]), None)
+        return None
+
+    def point(self):
+        now = self.current()
+        for i in range(self.notes.topLevelItemCount()):
+            row = self.notes.topLevelItem(i)
+            if now and row.data(0, Qt.UserRole) == now:
+                if self.notes.currentItem() is not row or not row.isSelected():
+                    self.notes.setCurrentItem(row)
+                    self.notes.scrollToItem(row)
+                return
+        self.notes.clearSelection()
+
+    def step(self, way: int):
+        todo = [m["frame"] for m in self.markers if not self.ticks.has(self.timeline, m)]
+        ahead = [f for f in todo if (f > self.at if way > 0 else f < self.at)]
+        if ahead:
+            self.go(min(ahead) if way > 0 else max(ahead))
+
+    def show_clip(self):
+        self.same.clear()
+        c = self.clip
+        self.shot.setText(c["name"] if c else "Aucun plan sous la tête de lecture")
+        words = ([f"Groupe {c['group']}"] if c["group"] else []) + list(c["info"].values()) if c else []
+        self.info.setText("  ·  ".join(words))
+        self.info.setToolTip("\n".join(f"{k} : {v}" for k, v in c["info"].items()) if c else "")
+        for s in c["same"] if c else []:
+            row = QTreeWidgetItem([s["tc"] + ("   ici" if s["here"] else ""), f"V{s['track']}"])
+            row.setData(0, Qt.UserRole, s["frame"])
+            self.same.addTopLevelItem(row)
+
+
+def dot(color: str) -> QIcon:
+    pix = QPixmap(16, 16)
+    pix.fill(Qt.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(color))
+    p.drawEllipse(4, 4, 8, 8)
+    p.end()
+    return QIcon(pix)
+
+
 class Window(QMainWindow):
-    def __init__(self, settings: QSettings):
+    def __init__(self, settings: QSettings, ticks: Path | None = None):
         super().__init__()
         self.setWindowTitle("Colo Assistant")
         self.resize(980, 720)
@@ -239,7 +570,7 @@ class Window(QMainWindow):
 
         self.menu = QListWidget()
         self.menu.setFixedWidth(208)
-        self.menu.addItems([t["name"] for t in TOOLS])
+        self.menu.addItems([t["name"] for t in TOOLS] + ["Suivi des notes"])
         self.pages = QStackedWidget()
         for t in TOOLS:
             self.pages.addWidget(ToolPage(t, settings))
@@ -268,7 +599,10 @@ class Window(QMainWindow):
         self.view.setOpenLinks(False)
         self.view.setPlaceholderText("Le rapport s'affiche ici.")
 
-        right = QVBoxLayout()
+        self.follow = FollowPage(Ticks(ticks or Path.home() / ".colo-assistant-suivi.json"))
+        form = QWidget()
+        right = QVBoxLayout(form)
+        right.setContentsMargins(0, 0, 0, 0)
         right.setSpacing(12)
         for w in (self.title, self.help, self.pages):
             right.addWidget(w)
@@ -280,7 +614,10 @@ class Window(QMainWindow):
         box.setContentsMargins(16, 16, 16, 16)
         box.setSpacing(16)
         box.addWidget(self.menu)
-        box.addLayout(right, 1)
+        self.sides = QStackedWidget()
+        self.sides.addWidget(form)
+        self.sides.addWidget(self.follow)
+        box.addWidget(self.sides, 1)
         self.setCentralWidget(root)
 
         self.process = QProcess(self)
@@ -301,6 +638,9 @@ class Window(QMainWindow):
         self.busy(False)
 
     def choose(self, row: int):
+        self.sides.setCurrentIndex(row == len(TOOLS))
+        if row == len(TOOLS):
+            return
         self.pages.setCurrentIndex(row)
         for i in range(self.pages.count()):       # the form takes only the height it needs
             page = self.pages.widget(i)
@@ -452,6 +792,7 @@ class Window(QMainWindow):
                 return
             self.halt()
             self.process.waitForFinished(3000)
+        self.follow.shut()
         e.accept()
 
 
@@ -475,6 +816,8 @@ def make_app() -> QApplication:
                       + "\nQListWidget { background: transparent; border: 0; }"
                         "\nQTextBrowser { background: #2c2c2e; }"
                         "\nQListView::item { border-radius: 6px; }"
+                        "\nQPushButton:checked { background: #3a3a3c; border-color: #636366; }"
+                        "\nQPushButton:checkable:!checked { background: transparent; color: #8e8e93; }"
                         "\nQComboBox::down-arrow { width: 10px; height: 10px; image: url(%s); }"
                       % (HERE / "branding" / "chevron.svg").as_posix())
     app.setWindowIcon(QIcon(str(HERE / "branding" / "colo-assistant-icon.ico")))

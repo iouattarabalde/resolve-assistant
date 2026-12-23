@@ -147,8 +147,20 @@ python -m unittest tests.test_notes_markers -v
 holds no rule of its own : it builds the command and shows the script's report. A script that could
 not run is shown as such, never as a result.
 
+### Suivi des notes
+
+The last page follows Resolve live, for a second screen : the timeline's markers as a list to tick
+off, the note and the clip under the playhead, and every other place the same clip is used. A click
+moves the playhead. That is the only thing it changes in Resolve ; ticks stay in
+`~/.colo-assistant-suivi.json`, as hashes, never the text. A duplicated timeline starts unticked,
+and a marker whose text or place changed counts as a new one. *Actualiser* reads the edit again
+after a trim.
+
+`resolve_watch.py` does the reading in its own process, only while the page is open. It needs
+Resolve Studio with external scripting set to Local. Tested against a fake Resolve only.
+
 ```
-python -m unittest tests.test_app -v
+python -m unittest tests.test_app tests.test_follow -v
 ```
 
 ## shot_match.py
