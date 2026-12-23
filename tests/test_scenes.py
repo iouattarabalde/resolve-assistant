@@ -113,6 +113,22 @@ class Group(Base):
         import clips_page
         self.assertEqual(tuple(clips_page.FLAGS), shot_match.FLAG_COLOURS)
 
+        from scenes_page import scene_name
+        for s in (*shot_match.FLAG_COLOURS, shot_match.NO_FLAG):
+            self.assertEqual(scene_name(s), "Scène " + shot_match.scene_label(s))
+
+    def test_says_so_before_resolve_moves(self):
+        self.yes = False
+        self.run_it(self.page.go)
+        self.assertIn("page Edit", self.said[-1])
+        self.assertIsNone(self.page.plan)                           # refused : nothing started
+        self.yes = True
+        self.run_it(self.page.go)
+        self.assertIsNotNone(self.page.plan)
+        asked = len(self.said)
+        self.run_it(self.page.recheck)
+        self.assertEqual((asked, len(self.said)), (2, 2))           # once a session is enough
+
     def test_list_and_pictures(self):
         self.assertEqual(self.states(), {"Blue": "Prête", "Cyan": "Sans héros", "No flag": "À trier"})
         self.wait(lambda: sum(bool(p) for p in self.page.pix.values()) >= 3, "pictures")
@@ -222,6 +238,7 @@ class Preview(Base):
         self.assertEqual(self.nodes(), before)
 
     def test_propose_scenes(self):
+        self.page.warned = True                                     # that question has its own test
         self.yes = False
         self.run_it(self.page.map)
         self.assertIn("4 plans avec un flag", self.said[-1])

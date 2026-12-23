@@ -190,7 +190,8 @@ Groups the clips into scenes, one flag color each, and matches a scene to its he
 2. « Héros » puts a clip marker named Hero, the one First Pass reads. « Proposer un héros » asks
    ShotMatch for one. Grade the hero's `Linear` node.
 3. « Matcher la scène » shows every shot before and after. It writes nothing : nodes go off for the
-   capture and come back, also when stopped. Shots to look at first come first (unsteady
+   capture and come back, also when stopped. The first run of a session says so before Resolve
+   changes page. Shots to look at first come first (unsteady
    measure, or more than 1.5 stop from the hero) : a help, not a proof.
 4. « Écrire » writes the ticked shots. Each gets a new local version « ShotMatch », a copy of the
    current one, which stays as it was. The first shot is checked on the image before the others,
@@ -286,9 +287,9 @@ Install it twice in
 
 | Saved as | Does |
 |---|---|
-| `Shot Match Preview.py` | prints the values, saves a CSV and a before/after contact sheet to `Documents/ShotMatch/`. Writes nothing into the grade. |
+| `Shot Match Preview.py` | prints the values, saves a CSV and a before/after contact sheet to `~/Code/ShotMatch/`. Writes nothing into the grade. |
 | `Shot Match Apply.py` | the same, then writes Gain into each shot's Linear node. The hero is left as it is |
-| `Shot Match Collect.py` | on a scene you matched by hand: measures what each Linear node does and saves it to `Documents/ShotMatch/collect_*/`. Writes nothing into the grade |
+| `Shot Match Collect.py` | on a scene you matched by hand: measures what each Linear node does and saves it to `~/Code/ShotMatch/collect_*/`. Writes nothing into the grade |
 | `Shot Match Collect Final.py` | the same, on a finished scene, plus each clip with its whole grade on (`final/`), to see what the finished grade lines up. Writes nothing into the grade |
 
 The file decides from its own name : only a name containing "Apply" writes. Output appears in
@@ -303,7 +304,7 @@ the frame better; otherwise it reads "not used". A node with curves or saturatio
 stills with the node off, the hero with it on (`hero_graded.tif`) and `truth.json`, zips
 them, keeps only the zip and opens Explorer on it.
 
-`Documents/ShotMatch/` stays small : Preview and Apply delete their stills (12 MB a clip)
+`~/Code/ShotMatch/` stays small : Preview and Apply delete their stills (12 MB a clip)
 once solved and keep the CSV, the contact sheet and the list of clips written. At the start
 of every run, runs older than 30 days are deleted (`KEEP_DAYS`). Only the names the script
 creates are touched; anything else in that folder is left alone. Each collected scene is one

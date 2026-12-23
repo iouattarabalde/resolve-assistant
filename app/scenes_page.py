@@ -35,9 +35,10 @@ def scene_of(clip: dict) -> str:
 
 
 def scene_name(scene: str) -> str:
-    if scene in FLAGS:
-        return f"{FLAGS.index(scene) + 1}  {scene}"
-    return "Sans flag" if scene == NONE else "Plusieurs flags"
+    """The numbers of shot_match : the order of Resolve's flag menu, then the clips without a flag."""
+    if scene == MIXED:
+        return "Plusieurs flags"
+    return f"Scène {(*FLAGS, NONE).index(scene) + 1} ({scene})"
 
 
 def plural(n: int, word: str = "plan") -> str:
@@ -60,6 +61,7 @@ class ScenesPage(LivePage):
         self.clips: list[dict] = []
         self.timeline = None
         self.scene = NONE
+        self.warned = False            # told once a session that Resolve will change page
         self.busy = False
         self.past: list[dict] = []                   # flag changes, to take back
         self.moved: dict[str, str] = {}              # scene -> why its preview no longer holds
@@ -82,7 +84,7 @@ class ScenesPage(LivePage):
         top.addWidget(self.map)
         top.addWidget(self.refresh)
 
-        self.scenes = ui.table(["Scène", "Plans", "État"], [104, 44])
+        self.scenes = ui.table(["Scène", "Plans", "État"], [144, 44])
         self.scenes.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
 
         # the shots of the scene
@@ -95,9 +97,9 @@ class ScenesPage(LivePage):
         self.grid.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.grid.setWordWrap(True)
         self.to = QComboBox()
-        for n, c in enumerate(FLAGS):
-            self.to.addItem(ui.dot(c), f"{n + 1}  {c}", c)
-        self.to.addItem("Sans flag", "")
+        for c in FLAGS:
+            self.to.addItem(ui.dot(c), scene_name(c), c)
+        self.to.addItem(scene_name(NONE), "")
         self.move_to = QPushButton("Ranger")
         self.move_to.setToolTip("Met les plans choisis dans cette scène, à la place de leur flag")
         self.back = QPushButton("Annuler")
@@ -105,6 +107,7 @@ class ScenesPage(LivePage):
         self.pick = QPushButton("Héros")
         self.pick.setToolTip("Fait du plan choisi le héros de la scène, avec un marqueur sur le clip")
         self.offer = QPushButton("Proposer un héros")
+        self.offer.setToolTip("ShotMatch choisit un héros dans la scène, puis te demande")
         sort = QHBoxLayout()
         sort.setSpacing(8)
         sort.addWidget(self.to)
@@ -226,9 +229,11 @@ class ScenesPage(LivePage):
         """A narrow window keeps every button whole, and gives the preview the full width."""
         narrow = self.width() < 640
         self.scenes.setVisible(not (narrow and self.stack.currentIndex() == 1))
-        self.scenes.setFixedWidth(164 if narrow else 248)
+        self.scenes.setFixedWidth(148 if narrow else 288)
         self.scenes.setColumnHidden(1, narrow)
-        self.scenes.setColumnWidth(0, 92 if narrow else 104)
+        self.scenes.setColumnHidden(2, narrow)      # then in the tooltip of the name
+        self.offer.setText("Proposer" if narrow else "Proposer un héros")
+        self.scenes.setColumnWidth(0, 146 if narrow else 144)
         thumb = QSize(128, 72) if narrow else THUMB
         if self.grid.iconSize() != thumb:
             self.grid.setIconSize(thumb)
@@ -329,8 +334,9 @@ class ScenesPage(LivePage):
         self.scenes.blockSignals(True)
         self.scenes.clear()
         for s in found:
-            row = QTreeWidgetItem([scene_name(s), str(tally[s]), self.status(s)])
+            row = QTreeWidgetItem([scene_name(s).removeprefix("Scène "), str(tally[s]), self.status(s)])
             row.setIcon(0, ui.dot(s))
+            row.setToolTip(0, f"{plural(tally[s])}  ·  {self.status(s)}")
             row.setData(0, Qt.UserRole, s)
             row.setTextAlignment(1, Qt.AlignRight | Qt.AlignVCenter)
             if row.text(2) == "À refaire":
@@ -482,7 +488,7 @@ class ScenesPage(LivePage):
             named = {k: v for k, v in flags.items() if k}
             text = "\n".join(f"{scene_name(k)} : {plural(len(named[k]))}" for k in FLAGS if k in named)
             if flags.get(""):
-                text += f"\nSans flag : {plural(len(flags['']))}"
+                text += f"\n{scene_name(NONE)} : {plural(len(flags['']))}"
             if flagged:
                 text += f"\n\n{plural(flagged)} avec un flag en ce moment. Ces flags seront remplacés."
             if ui.confirm(self, text + "\n\nPoser ces flags dans Resolve ?"):
@@ -638,7 +644,7 @@ class ScenesPage(LivePage):
                 double.setdefault(scene_of(c), []).append(c)
         for s, found in double.items():
             if len(found) > 1:
-                self.say(f"La scène {scene_name(s)} a {len(found)} héros. Choisis-en un seul.", ui.WARN)
+                self.say(f"{scene_name(s)} a {len(found)} héros. Choisis-en un seul.", ui.WARN)
                 return False
         return True
 
@@ -656,9 +662,10 @@ class ScenesPage(LivePage):
 
     def write(self):
         ids = self.chosen()
-        if not ui.confirm(self, f"Écrire le match de {plural(len(ids))}, scène {scene_name(self.scene)} ?\n\n"
+        if not ui.confirm(self, f"Écrire le match de {plural(len(ids))}, {scene_name(self.scene)} ?\n\n"
                                 "1. Dans la page Color, affiche le layer 3 dans l'éditeur de nodes.\n"
-                                "2. Laisse Resolve tranquille jusqu'à la fin.\n\n"
+                                "2. Laisse Resolve tranquille jusqu'à la fin. Il change de page et éteint des nodes "
+                                "un moment, puis remet tout.\n\n"
                                 "Le node « Linear » de chaque plan est remplacé dans une nouvelle version "
                                 "« ShotMatch ». Ta version actuelle reste intacte."):
             return
@@ -719,6 +726,13 @@ class ScenesPage(LivePage):
         if self.active() or self.link.writing():
             self.say("Resolve finit une autre action. Réessaie dans un instant.", ui.WARN)
             return
+        if job != "apply" and not self.warned:       # apply asks for itself, every time
+            if not ui.confirm(self, "ShotMatch va travailler dans Resolve. Tu vas voir la page Edit s'ouvrir et "
+                                    "des nodes s'éteindre, le temps de prendre les images. Ensuite les nodes se "
+                                    "rallument et ta page revient.\n\nCompte environ une seconde par plan la "
+                                    "première fois. Aucun grade n'est modifié.\n\nCommencer ?"):
+                return
+            self.warned = True
         self.job, self.after = job, after
         self.rest, self.result, self.error = b"", None, None
         self.base().mkdir(parents=True, exist_ok=True)
@@ -729,7 +743,7 @@ class ScenesPage(LivePage):
         self.link.locked = "ShotMatch travaille dans Resolve. Attends qu'il ait fini."
         self.bar.setRange(0, 0)
         self.running.emit(True)
-        self.say("ShotMatch démarre. Laisse Resolve tranquille.")
+        self.say("ShotMatch démarre. Resolve passe sur la page Edit, laisse-le tranquille.")
         self.process.start(str(ui.PYTHON), args)
         self.enable()
 
