@@ -1,4 +1,4 @@
-# Double-click to open Colo Assistant without a console window.
+# Double-click to open Color Assistant without a console window.
 import runpy
 from pathlib import Path
 

@@ -1,4 +1,4 @@
-"""Colo Assistant, driven without showing a window. Skipped when PySide6 is not installed.
+"""The script pages of Color Assistant, driven without showing a window. Needs PySide6.
 
 Run from the repo root:  python -m unittest tests.test_app -v
 Set COLO_SHOTS to a folder to keep a picture of each state.
@@ -15,8 +15,10 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(REPO), str(REPO / "app")]
 try:
-    from PySide6.QtCore import QEventLoop, QSettings, QTimer
+    from PySide6.QtCore import QEventLoop, QTimer
     import app as colo
+    import runner
+    import ui
 except ImportError:
     colo = None
 
@@ -32,19 +34,19 @@ class App(unittest.TestCase):
         t = tempfile.TemporaryDirectory()
         self.addCleanup(t.cleanup)
         self.root = Path(t.name).resolve()
-        self.qt = colo.make_app()
-        self.w = colo.Window(QSettings(str(self.root / "s.ini"), QSettings.IniFormat))
-        self.w.process.setWorkingDirectory(str(self.root))    # reports go to the temp folder
-        self.addCleanup(setattr, colo, "REPO", colo.REPO)
+        self.qt = ui.make_app()
+        self.win = colo.Window(self.root / "home")
+        self.addCleanup(setattr, ui, "REPO", ui.REPO)
 
     def shot(self, name):
         if folder := os.environ.get("COLO_SHOTS"):
-            self.w.ensurePolished()
-            self.w.grab().save(str(Path(folder) / f"{name}.png"))
+            self.win.ensurePolished()
+            self.win.grab().save(str(Path(folder) / f"{name}.png"))
 
     def run_tool(self, tool, *values):
-        self.w.menu.setCurrentRow([t["id"] for t in colo.TOOLS].index(tool))
-        for (_, f, w), v in zip(self.w.pages.currentWidget().inputs, values):
+        self.w = self.win.open_tool(tool)
+        self.w.process.setWorkingDirectory(str(self.root))    # reports go to the temp folder
+        for (_, f, w), v in zip(self.w.form.inputs, values):
             w.setCurrentIndex(w.findData(v)) if f["kind"] == "choice" else (
                 w.setPlainText if f["kind"] == "notes" else w.setText)(str(v))
         loop = QEventLoop()
@@ -97,8 +99,10 @@ class App(unittest.TestCase):
         self.assertEqual(self.run_tool("notes", text, "T_Notes", "24"), "Marqueurs prêts")
         self.assertIn("La forêt est trop sombre", self.w.view.toPlainText())
         self.assertTrue((self.root / "marker_edls" / "T_Notes_markers.edl").is_file())
-        self.assertNotIn("sombre", (self.root / "s.ini").read_text() if (self.root / "s.ini").exists()
-                         else "")
+        self.win.settings.sync()
+        saved = (self.root / "home" / "settings.ini").read_text()
+        self.assertIn("T_Notes", saved)
+        self.assertNotIn("sombre", saved)
         self.assertIn("N'a pas pu rouler", self.run_tool("notes", "00:99 x", "T", "24"))
 
     def test_failures_never_look_like_results(self):
@@ -109,12 +113,37 @@ class App(unittest.TestCase):
         self.assertIn("N'a pas pu rouler", self.run_tool("prep", empty))
 
     def test_a_crash_is_not_a_result(self):
-        colo.REPO = self.root
+        ui.REPO = self.root
         (self.root / "prep_report.py").write_text("raise KeyError('x')\n")      # Python exits with 1
         self.assertIn("N'a pas pu rouler", self.run_tool("prep", self.root))
 
+    def test_every_page_has_a_place(self):
+        placed = [i for _, ids in colo.PLACES for i in ids]
+        self.assertEqual(sorted(placed), sorted(self.win.pages))
+        for uid in placed:
+            self.assertIs(self.win.open_tool(uid), self.win.stack.currentWidget())
+        self.assertIs(colo.Window(self.root / "home").stack.currentWidget().__class__,
+                      self.win.stack.currentWidget().__class__)      # opens where it was left
+
+    def test_two_tools_at_once(self):
+        src = self.root / "p"
+        src.mkdir()
+        (src / "a").write_bytes(b"1")
+        page = self.win.open_tool("copy")
+        page.process.setWorkingDirectory(str(self.root))
+        for (_, _, w), v in zip(page.form.inputs, (src, self.root)):
+            w.setText(str(v))
+        page.start()
+        self.assertIn("en cours", self.win.menu.item(0).text())
+        self.win.open_tool("prep")
+        page.process.waitForFinished(20000)
+        self.qt.processEvents()
+        self.win.open_tool("copy")
+        self.assertNotIn("en cours", self.win.menu.item(0).text())
+        self.assertEqual(self.win.pages["prep"].status.text(), "")
+
     def test_every_option_exists_in_its_script(self):
-        for t in colo.TOOLS:
+        for t in runner.TOOLS:
             code = (REPO / t["script"]).read_text(encoding="utf-8")
             for f in t["fields"]:
                 self.assertIn(f'"{f.get("flag", "")}', code, (t["id"], f["label"]))

@@ -1,0 +1,117 @@
+"""One connection to Resolve for the whole window, through resolve_watch.py in its own process."""
+from __future__ import annotations
+
+import json
+
+from PySide6.QtCore import QObject, QProcess, QTimer, Signal
+
+import ui
+
+STATES = {"closed": "Resolve est fermé. J'attends qu'il s'ouvre.",
+          "no_timeline": "Ouvre une timeline dans Resolve.",
+          "rendering": "Rendu en cours. Je reprends après.",
+          "no_api": "L'API de Resolve est introuvable.",
+          "error": "Resolve ne répond pas comme prévu. Je réessaie."}
+
+
+class Link(QObject):
+    message = Signal(dict)
+    changed = Signal()                 # live or not, and why
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.users: set = set()
+        self.live = False
+        self.why = STATES["closed"]
+        self.timeline: dict = {}       # last description of the timeline
+        self.now: dict = {}
+        self.clip: dict | None = None
+        self.markers: list[dict] = []
+        self.rest = b""
+        self.closing = False
+        self.count = 0
+        self.waiting: dict = {}
+        self.process = QProcess(self)
+        self.process.setWorkingDirectory(str(ui.REPO))
+        self.process.readyReadStandardOutput.connect(self.read)
+        self.process.finished.connect(self.ended)
+
+    def hold(self, who, on: bool):
+        """The reader runs only while someone needs it."""
+        (self.users.add if on else self.users.discard)(who)
+        if self.users:
+            self.start()
+        else:
+            self.shut()
+
+    def start(self):
+        if self.process.state() == QProcess.NotRunning:
+            self.closing, self.rest = False, b""
+            self.process.start(str(ui.PYTHON), [str(ui.REPO / "resolve_watch.py")])
+
+    def shut(self):
+        self.closing = True
+        self.process.closeWriteChannel()        # its signal to leave
+        if self.process.state() != QProcess.NotRunning and not self.process.waitForFinished(1000):
+            self.process.kill()
+            self.process.waitForFinished(1000)
+
+    def ended(self, *_):
+        self.set_live(False, STATES["closed"] if self.closing
+                      else "Le lecteur de Resolve s'est arrêté. Je le relance.")
+        waiting, self.waiting = self.waiting, {}
+        for done in waiting.values():
+            done(None, "La connexion à Resolve s'est coupée. Vérifie dans Resolve ce qui a été fait.")
+        if not self.closing:
+            QTimer.singleShot(2000, lambda: self.users and self.start())
+
+    def set_live(self, on: bool, why: str = ""):
+        self.live, self.why = on, why
+        self.changed.emit()
+
+    def tell(self, message: dict):
+        if self.process.state() == QProcess.Running:
+            self.process.write((json.dumps(message) + "\n").encode())
+
+    def go(self, frame: int):
+        self.tell({"goto": frame, "timeline": self.timeline.get("timeline")})
+
+    def ask(self, do: str, done, **args):
+        """Ask resolve_actions for something. done(result, error) is always called once."""
+        if not self.live or self.process.state() != QProcess.Running:
+            done(None, self.why or STATES["closed"])
+            return
+        self.count += 1
+        self.waiting[self.count] = done
+        self.tell({"n": self.count, "do": do, "timeline": self.timeline.get("timeline"), **args})
+
+    def read(self):
+        text = self.rest + bytes(self.process.readAllStandardOutput())
+        *lines, self.rest = text.split(b"\n")
+        for line in lines:
+            try:
+                message = json.loads(line)
+            except ValueError:
+                continue
+            self.take(message)
+
+    def take(self, m: dict):
+        if "reply" in m:
+            done = self.waiting.pop(m["reply"], None)
+            if done:
+                done(m.get("result"), m.get("error"))
+            return
+        if "state" in m:
+            on = m["state"] == "live"
+            detail = f"  ({m['detail']})" if m.get("detail") else ""
+            self.set_live(on, "" if on else STATES.get(m["state"], "") + detail)
+            return
+        if "timeline" in m:
+            self.timeline, self.markers, self.clip = m, [], None
+        elif "markers" in m:
+            self.markers = m["markers"]
+        elif "now" in m:
+            self.now = m["now"]
+            if "clip" in self.now:
+                self.clip = self.now["clip"]
+        self.message.emit(m)

@@ -140,27 +140,38 @@ drifts by 3.6 s per hour. It does not know where the timeline ends. The colors a
 python -m unittest tests.test_notes_markers -v
 ```
 
-## Colo Assistant, the window
+## Color Assistant, the window
 
-`app/Colo Assistant.pyw` runs the scripts above without a terminal : drop a folder or an EDL, press
-*Lancer*, read the report. The window is in French. It needs PySide6 (`pip install PySide6`) and
-holds no rule of its own : it builds the command and shows the script's report. A script that could
-not run is shown as such, never as a result.
+`app/Color Assistant.pyw` is one window with four tabs, in the order of a job : *Préparer*, *Grader*,
+*Livrer*, *Archiver*. Needs `pip install PySide6`.
 
-### Suivi des notes
+- The script pages build the command of a script above and show its report. Two can run at once.
+- The live pages follow Resolve through `resolve_watch.py`, a separate process that runs only while
+  a page needs it. They need Resolve Studio with external scripting set to Local.
+- Everything the window remembers is in `~/.color-assistant` : settings, notes, thumbnails.
 
-The last page follows Resolve live, for a second screen : the timeline's markers as a list to tick
-off, the note and the clip under the playhead, and every other place the same clip is used. A click
-moves the playhead. That is the only thing it changes in Resolve ; ticks stay in
-`~/.colo-assistant-suivi.json`, as hashes, never the text. A duplicated timeline starts unticked,
-and a marker whose text or place changed counts as a new one. *Actualiser* reads the edit again
-after a trim.
+Anything that changes Resolve starts with your click, is refused if the timeline changed in the
+meantime, and counts as done only when Resolve answers `True`. The live pages were tested against
+a fake Resolve (`tests/fake_resolve`), not yet on a real project.
 
-`resolve_watch.py` does the reading in its own process, only while the page is open. It needs
-Resolve Studio with external scripting set to Local. Tested against a fake Resolve only.
+To add a tool, write a page in its own file and add it to `PLACES` in `app/app.py`.
+
+### Notes
+
+The timeline's markers and your own notes in one list to tick off, with the clip under the playhead
+and every other place it is used. A click moves the playhead ; nothing else changes in Resolve.
+
+- A note belongs to a media and a source frame, so it follows its shot when the cut changes.
+  *Plus > Reprendre les notes de…* brings the notes of another timeline of the project.
+- Thumbnails are taken on the Color page, when the playhead rests on a noted shot.
+- Ctrl+Z undoes ticks and edits. *Plus > Exporter en PDF…* prints the list.
+- Your notes are saved as text. The client's markers are not : only a hash of each tick is kept.
+
+*Notes en marqueurs* can also put pasted notes straight into the open timeline, and take back
+that batch.
 
 ```
-python -m unittest tests.test_app tests.test_follow -v
+python -m unittest tests.test_app tests.test_live_notes -v
 ```
 
 ## shot_match.py

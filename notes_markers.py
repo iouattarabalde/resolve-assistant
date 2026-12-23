@@ -111,6 +111,25 @@ def place(notes: list[dict], start: int) -> bool:
     return bool(early)
 
 
+def build(text: str, rate: str, start_tc: str, counted: str = "auto") -> tuple[list[dict], bool]:
+    """The notes in timeline order, each with its frame `at` and its `length`."""
+    base, drop = RATES[rate]
+    if not re.fullmatch(r"\d\d:\d\d:\d\d[:;]\d\d", start_tc):
+        raise ValueError("--start must look like 01:00:00:00")
+    start = read_tc(start_tc, base, drop)
+    notes = parse(text, base, drop)
+    if not any(x["a"] is not None for x in notes):
+        raise ValueError("no timecode found at the start of a line")
+    moved = place(notes, start) if counted == "auto" else counted == "zero"
+    for x in notes:
+        x["at"] = start if x["a"] is None else x["a"] + (start if moved else 0)
+        x["length"] = x["b"] - x["a"] if x["b"] is not None else 1
+        if x["at"] < start:
+            raise ValueError(f"line {x['line']} : before the start of the timeline")
+        x["frame"] = x["at"] - start
+    return sorted(notes, key=lambda x: x["at"]), moved
+
+
 def edl(notes: list[dict], title: str, base: int, drop: bool) -> str:
     out = [f"TITLE: {title}", "FCM: DROP FRAME" if drop else "FCM: NON-DROP FRAME", ""]
     for n, x in enumerate(notes, 1):
@@ -134,20 +153,8 @@ def main(argv: list[str] | None = None) -> int:
             s.reconfigure(encoding="utf-8")
     base, drop = RATES[a.fps]
     try:
-        if not re.fullmatch(r"\d\d:\d\d:\d\d[:;]\d\d", a.start):
-            raise ValueError("--start must look like 01:00:00:00")
-        start = read_tc(a.start, base, drop)
         text = sys.stdin.read() if a.notes == "-" else Path(a.notes).read_text("utf-8-sig")
-        notes = parse(text, base, drop)
-        if not any(x["a"] is not None for x in notes):
-            raise ValueError("no timecode found at the start of a line")
-        moved = place(notes, start) if a.counted == "auto" else a.counted == "zero"
-        for x in notes:
-            x["at"] = start if x["a"] is None else x["a"] + (start if moved else 0)
-            x["length"] = x["b"] - x["a"] if x["b"] is not None else 1
-            if x["at"] < start:
-                raise ValueError(f"line {x['line']} : before the start of the timeline")
-        notes.sort(key=lambda x: x["at"])
+        notes, moved = build(text, a.fps, a.start, a.counted)
         now = datetime.datetime.now()
         name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", a.name.strip()) or f"Notes_{now:%Y-%m-%d_%H%M%S}"
         path = a.out / f"{name}_markers.edl"
