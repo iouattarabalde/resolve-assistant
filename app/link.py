@@ -144,6 +144,7 @@ class LivePage(QWidget):
     def __init__(self, link: Link):
         super().__init__()
         self.link = link
+        self.lost = link.why
         self.state = QLabel(link.why)
         self.state.setWordWrap(True)
         link.message.connect(self.take)
@@ -170,4 +171,8 @@ class LivePage(QWidget):
         pass
 
     def show_state(self):
-        self.say(self.link.why if not self.link.live else "")
+        if not self.link.live:
+            self.lost = self.link.why
+            self.say(self.lost)
+        elif self.state.text() == self.lost:         # back : keep the result of an action on screen
+            self.say("")

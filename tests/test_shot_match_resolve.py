@@ -296,7 +296,7 @@ class ResolveFlowTest(unittest.TestCase):
         self.assertEqual(self.shot.layers[4].enabled, [True])             # what it switched is back
         self.assertNotIn(("shot", 3, 2), touched)                         # never even touched
         self.assertNotIn(("hero", 4, 1), touched)
-        self.assertEqual(self.states["shot"][3], [False, False])          # and the capture is clean
+        self.assertEqual(self.states["shot"][0][3], [False, False])       # and the capture is clean
 
     def test_capture_switches_the_right_nodes(self):
         shot_match.run_in_resolve(apply=False)

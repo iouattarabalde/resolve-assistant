@@ -12,7 +12,12 @@ FILE = Path(os.environ["FAKE_RESOLVE"])
 
 
 def state():
-    return json.loads(FILE.read_text(encoding="utf-8"))
+    for _ in range(100):                  # Windows refuses while the test replaces it
+        try:
+            return json.loads(FILE.read_text(encoding="utf-8"))
+        except PermissionError:
+            time.sleep(0.01)
+    raise OSError("fake state is locked")
 
 
 def change(work):

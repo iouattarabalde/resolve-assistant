@@ -127,6 +127,17 @@ class Nodes(Desk):
         self.assertFalse(self.get()["clips"][0]["graph"]["2"][1][1])      # Ciel stays off
         self.assertEqual(len(json.loads(self.journal.read_text("utf-8"))["t1"]), 1)
 
+    def test_a_blink_of_resolve_does_not_erase_the_answer(self):
+        i = self.make("Peau")
+        said = self.press(i)
+        self.link.set_live(False, "Resolve ne répond pas")
+        self.assertIn("ne répond pas", self.page.state.text())
+        self.link.set_live(True)
+        self.assertEqual(self.page.state.text(), "")
+        self.page.say(said)
+        self.link.set_live(True)
+        self.assertEqual(self.page.state.text(), said)
+
     def test_refused_by_resolve(self):
         i = self.make("Peau", "all")
         self.put(stuck=["Peau"])
