@@ -1,4 +1,4 @@
-"""Grader > Scènes : group the clips by flag, pick a hero, match the scene to it with ShotMatch.
+"""Grade > Scenes : group the clips by flag, pick a hero, match the scene to it with ShotMatch.
 
 The matching runs in scene_match.py, in its own process. While it works in Resolve the rest of the
 window may not ask Resolve for anything (Link.locked).
@@ -38,11 +38,11 @@ def scene_of(clip: dict) -> str:
 def scene_name(scene: str) -> str:
     """The numbers of shot_match : the order of Resolve's flag menu, then the clips without a flag."""
     if scene == MIXED:
-        return "Plusieurs flags"
-    return f"Scène {(*FLAGS, NONE).index(scene) + 1} ({scene})"
+        return "Several flags"
+    return f"Scene {(*FLAGS, NONE).index(scene) + 1} ({scene})"
 
 
-def plural(n: int, word: str = "plan") -> str:
+def plural(n: int, word: str = "shot") -> str:
     return f"{n} {word}{'s' * (n > 1)}"
 
 
@@ -76,9 +76,9 @@ class ScenesPage(LivePage):
         self.rest = b""
         self.result = self.error = None
 
-        self.map = QPushButton("Proposer un découpage")
-        self.map.setToolTip("ShotMatch cherche les scènes de toute la timeline. Rien n'est écrit sans ton accord.")
-        self.refresh = QPushButton("Actualiser")
+        self.map = QPushButton("Suggest scenes")
+        self.map.setToolTip("ShotMatch looks for the scenes of the whole timeline. Nothing is written without your OK.")
+        self.refresh = QPushButton("Refresh")
         self.count = ui.caption()
         top = QHBoxLayout()
         top.setSpacing(8)
@@ -86,7 +86,7 @@ class ScenesPage(LivePage):
         top.addWidget(self.map)
         top.addWidget(self.refresh)
 
-        self.scenes = ui.table(["Scène", "Plans", "État"], [144, 44])
+        self.scenes = ui.table(["Scene", "Shots", "Status"], [144, 52])
         self.scenes.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
 
         # the shots of the scene
@@ -102,14 +102,14 @@ class ScenesPage(LivePage):
         for c in FLAGS:
             self.to.addItem(ui.dot(c), scene_name(c), c)
         self.to.addItem(scene_name(NONE), "")
-        self.move_to = QPushButton("Ranger")
-        self.move_to.setToolTip("Met les plans choisis dans cette scène, à la place de leur flag")
-        self.back = QPushButton("Annuler")
-        self.back.setToolTip("Remet les flags d'avant le dernier changement")
-        self.pick = QPushButton("Héros")
-        self.pick.setToolTip("Fait du plan choisi le héros de la scène, avec un marqueur sur le clip")
-        self.offer = QPushButton("Proposer un héros")
-        self.offer.setToolTip("ShotMatch choisit un héros dans la scène, puis te demande")
+        self.move_to = QPushButton("Move")
+        self.move_to.setToolTip("Moves the selected shots to this scene, in place of their flag")
+        self.back = QPushButton("Undo")
+        self.back.setToolTip("Puts back the flags from before the last change")
+        self.pick = QPushButton("Hero")
+        self.pick.setToolTip("Makes the selected shot the hero of the scene, with a marker on the clip")
+        self.offer = QPushButton("Suggest a hero")
+        self.offer.setToolTip("ShotMatch picks a hero in the scene, then asks you")
         sort = QHBoxLayout()
         sort.setSpacing(8)
         sort.addWidget(self.to)
@@ -121,8 +121,8 @@ class ScenesPage(LivePage):
         lead.addWidget(self.pick)
         lead.addWidget(self.offer)
         lead.addStretch(1)
-        self.fresh = QCheckBox("Images neuves")
-        self.fresh.setToolTip("Reprend toutes les images. Coche si tu as changé les layers 1 ou 2 depuis le dernier aperçu")
+        self.fresh = QCheckBox("New frames")
+        self.fresh.setToolTip("Captures every frame again. Tick it if you changed layer 1 or 2 since the last preview")
         lead.addWidget(self.fresh)
         shots = QWidget()
         box = QVBoxLayout(shots)
@@ -140,18 +140,18 @@ class ScenesPage(LivePage):
         head.setSpacing(12)
         head.addWidget(self.lead)
         head.addWidget(self.lead_text, 1)
-        self.rows = ui.table(["", "Héros", "Avant", "Après", "Stops", "Plan"], [28, 90, 90, 90, 60])
+        self.rows = ui.table(["", "Hero", "Before", "After", "Stops", "Shot"], [28, 90, 90, 90, 60])
         self.rows.setWordWrap(True)
         self.rows.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)     # the last column takes what is left
         self.rows.header().setSectionResizeMode(0, QHeaderView.Fixed)
         self.rows.setUniformRowHeights(True)
-        self.recheck = QPushButton("Revérifier")
-        self.recheck.setToolTip("Regarde si le héros a été regradé depuis cet aperçu")
-        self.restore = QPushButton("Remettre comme avant")
-        self.restore.setToolTip("Remet le Gain que chaque plan avait avant ShotMatch")
+        self.recheck = QPushButton("Recheck")
+        self.recheck.setToolTip("Checks whether the hero was regraded since this preview")
+        self.restore = QPushButton("Restore previous")
+        self.restore.setToolTip("Puts back the Gain each shot had before ShotMatch")
         look = QHBoxLayout()
         look.setSpacing(8)
-        self.view = QPushButton("Images entières")
+        self.view = QPushButton("Full frames")
         look.addWidget(self.view)
         look.addWidget(self.recheck)
         look.addWidget(self.restore)
@@ -174,17 +174,17 @@ class ScenesPage(LivePage):
 
         self.bar = QProgressBar()
         self.bar.setVisible(False)
-        self.turn = QPushButton("Voir l'aperçu")
-        self.stop = QPushButton("Arrêter")
+        self.turn = QPushButton("Show preview")
+        self.stop = QPushButton("Stop")
         self.stop.setVisible(False)
-        self.go = QPushButton("Matcher la scène")
+        self.go = QPushButton("Match scene")
         self.go.setProperty("primary", True)
         self.by = QComboBox()
-        self.by.addItem("Visages", "faces")
-        self.by.addItem("Décor", "set")
+        self.by.addItem("Faces", "faces")
+        self.by.addItem("Set", "set")
         self.by.setCurrentIndex(max(0, self.by.findData(settings.value("scenes/by"))))
-        self.by.setToolTip("Ce qui guide le match. Visages : la peau d'abord, le décor pour les plans sans visage.\n"
-                           "Décor : les surfaces que les plans partagent.")
+        self.by.setToolTip("What leads the match. Faces : skin first, the set for shots without a face.\n"
+                           "Set : the surfaces the shots share.")
         foot = QHBoxLayout()
         foot.setSpacing(8)
         foot.addWidget(self.state, 1)
@@ -247,7 +247,7 @@ class ScenesPage(LivePage):
         self.scenes.setFixedWidth(148 if narrow else 288)
         self.scenes.setColumnHidden(1, narrow)
         self.scenes.setColumnHidden(2, narrow)      # then in the tooltip of the name
-        self.offer.setText("Proposer" if narrow else "Proposer un héros")
+        self.offer.setText("Suggest" if narrow else "Suggest a hero")
         self.scenes.setColumnWidth(0, 146 if narrow else 144)
         thumb = QSize(128, 72) if narrow else THUMB
         if self.grid.iconSize() != thumb:
@@ -277,22 +277,22 @@ class ScenesPage(LivePage):
     def status(self, scene: str) -> str:
         """matched, stale, seen, ready, lone or nothing, as the list shows it."""
         if scene == MIXED:
-            return "À trier"
+            return "To sort"
         clips = [c for c in self.members(scene) if c["linear"]]
         heroes = [c for c in clips if c["hero"]]
         plan = self.kept_plan(scene)
         if len(heroes) > 1:
-            return f"{len(heroes)} héros"
+            return f"{len(heroes)} heroes"
         if plan:
             if (scene in self.moved or {r["uid"] for r in plan["rows"]} - {c["uid"] for c in clips}
                     or len(clips) != len(plan["rows"]) + plan.get("missing", 0)
                     or heroes and heroes[0]["uid"] != plan["hero"]):
-                return "À refaire"
+                return "To redo"
             b = self.batch(scene)
-            return "Matchée" if b and b["plan"] == plan["made"] else "Aperçu fait"
+            return "Matched" if b and b["plan"] == plan["made"] else "Previewed"
         if scene == NONE and not heroes:
-            return "À trier"
-        return "Prête" if heroes and len(clips) > 1 else "Sans héros"
+            return "To sort"
+        return "Ready" if heroes and len(clips) > 1 else "No hero"
 
     # ── reading ──
     def shown(self):
@@ -343,20 +343,20 @@ class ScenesPage(LivePage):
             self.scene = found[0] if found else NONE
         flagged = sum(n for s, n in tally.items() if s in FLAGS)
         without = sum(not c["linear"] for c in self.clips)
-        self.count.setText(f"{plural(len([s for s in found if s in FLAGS]), 'scène')}  ·  {flagged} / "
-                           f"{plural(len(self.clips))} avec un flag"
-                           + (f"  ·  {without} sans node « Linear » au layer 3, laissés de côté" if without else ""))
+        self.count.setText(f"{plural(len([s for s in found if s in FLAGS]), 'scene')}  ·  {flagged} / "
+                           f"{plural(len(self.clips))} with a flag"
+                           + (f"  ·  {without} without a “Linear” node on layer 3, left aside" if without else ""))
         self.scenes.blockSignals(True)
         self.scenes.clear()
         for s in found:
-            row = QTreeWidgetItem([scene_name(s).removeprefix("Scène "), str(tally[s]), self.status(s)])
+            row = QTreeWidgetItem([scene_name(s).removeprefix("Scene "), str(tally[s]), self.status(s)])
             row.setIcon(0, ui.dot(s))
             row.setToolTip(0, f"{plural(tally[s])}  ·  {self.status(s)}")
             row.setData(0, Qt.UserRole, s)
             row.setTextAlignment(1, Qt.AlignRight | Qt.AlignVCenter)
-            if row.text(2) == "À refaire":
+            if row.text(2) == "To redo":
                 row.setForeground(2, QColor(ui.WARN))
-                row.setToolTip(2, self.moved.get(s, "La scène ou son héros a changé depuis l'aperçu."))
+                row.setToolTip(2, self.moved.get(s, "The scene or its hero changed since the preview."))
             self.scenes.addTopLevelItem(row)
             if s == self.scene:
                 self.scenes.setCurrentItem(row)
@@ -376,9 +376,9 @@ class ScenesPage(LivePage):
         self.grid.blockSignals(True)
         self.grid.clear()
         for c in self.members():
-            item = QListWidgetItem(("Héros  " if c["hero"] else "") + f"{c['tc']}\n{c['name']}")
+            item = QListWidgetItem(("Hero  " if c["hero"] else "") + f"{c['tc']}\n{c['name']}")
             item.setData(Qt.UserRole, c)
-            item.setToolTip(c["name"] + ("" if c["linear"] else "\nPas de node « Linear » au layer 3"))
+            item.setToolTip(c["name"] + ("" if c["linear"] else "\nNo “Linear” node on layer 3"))
             if not c["linear"]:
                 item.setForeground(QColor(ui.GREY))
             self.dress(item)
@@ -426,7 +426,7 @@ class ScenesPage(LivePage):
                 if data and pix.loadFromData(base64.b64decode(data)):
                     self.pix[uid] = pix.scaled(THUMB, Qt.KeepAspectRatio, Qt.SmoothTransformation)
                 else:
-                    self.pix[uid] = None             # do not ask again until « Actualiser »
+                    self.pix[uid] = None             # do not ask again until « Refresh »
             for n in range(self.grid.count()):
                 if self.grid.item(n).data(Qt.UserRole)["uid"] in result:
                     self.dress(self.grid.item(n))
@@ -456,9 +456,9 @@ class ScenesPage(LivePage):
             if r["undo"]["items"]:
                 self.past.append(r["undo"])
                 del self.past[:-UNDO]
-            text = f"{plural(r['done'])} rangé{'s' * (r['done'] > 1)}."
+            text = f"{plural(r['done'])} moved."
             if r["failed"]:
-                text += f" {len(r['failed'])} refusé(s) par Resolve."
+                text += f" {len(r['failed'])} refused by Resolve."
 
             def look():                              # a flag may follow the media to its other uses
                 if self.busy:
@@ -466,8 +466,8 @@ class ScenesPage(LivePage):
                 also = sum(c["uid"] not in asked and before.get(c["uid"], c["flag"]) != c["flag"]
                            for c in self.clips)
                 if also:
-                    self.say(f"{text} {plural(also)} de plus {'ont' if also > 1 else 'a'} changé : même "
-                             "média, donc même flag dans Resolve.", ui.WARN)
+                    self.say(f"{text} {plural(also)} more changed : same "
+                             "media, so same flag in Resolve.", ui.WARN)
             self.load(text, ui.BAD if r["failed"] else ui.GOOD)
             self.when_free(look)
         self.link.ask("apply", done, what="flag", jobs=jobs, replace=True)
@@ -490,8 +490,8 @@ class ScenesPage(LivePage):
                 self.load(error, ui.BAD)
                 return
             self.past.pop()
-            self.load(f"{plural(r['done'])} remis comme avant."
-                      + (f" {r['changed']} modifié(s) depuis, laissé(s) tels quels." if r["changed"] else ""),
+            self.load(f"{plural(r['done'])} put back."
+                      + (f" {r['changed']} changed since, left as they are." if r["changed"] else ""),
                       ui.BAD if r["failed"] else ui.GOOD)
         self.link.ask("undo", done, **self.past[-1])
 
@@ -505,11 +505,11 @@ class ScenesPage(LivePage):
             if flags.get(""):
                 text += f"\n{scene_name(NONE)} : {plural(len(flags['']))}"
             if flagged:
-                text += f"\n\n{plural(flagged)} avec un flag en ce moment. Ces flags seront remplacés."
-            if ui.confirm(self, text + "\n\nPoser ces flags dans Resolve ?"):
+                text += f"\n\n{plural(flagged)} with a flag right now. Those flags will be replaced."
+            if ui.confirm(self, text + "\n\nSet these flags in Resolve ?"):
                 self.set_flags([{"uids": v, "value": k} for k, v in flags.items()])
             else:
-                self.load("Rien n'a changé.")
+                self.load("Nothing changed.")
         self.start("map", done)
 
     # ── the hero ──
@@ -523,25 +523,25 @@ class ScenesPage(LivePage):
 
         def done(r, error):
             self.busy = False
-            self.load(error or f"Héros : {r['name']}. Grade son node « Linear », puis « Matcher la scène ».",
+            self.load(error or f"Hero : {r['name']}. Grade its “Linear” node, then “Match scene”.",
                       ui.BAD if error else ui.GOOD)
         self.link.ask("set_hero", done, uid=uid, scene=[c["uid"] for c in self.members()])
 
     def propose_hero(self):
         def done(r):
-            if ui.confirm(self, f"ShotMatch propose {r['name']}.\n\nEn faire le héros de la scène ?"):
+            if ui.confirm(self, f"ShotMatch suggests {r['name']}.\n\nMake it the hero of the scene ?"):
                 self.set_hero(r["uid"])
             else:
-                self.load("Rien n'a changé.")
+                self.load("Nothing changed.")
         self.start("hero", done)
 
     def check_hero(self):
         def done(r):
             if r["moved"]:
                 self.moved[self.scene] = r["moved"]
-                self.load(r["moved"] + " Refais l'aperçu.", ui.WARN)
+                self.load(r["moved"] + " Redo the preview.", ui.WARN)
             else:
-                self.load("Le héros n'a pas changé. L'aperçu tient toujours.", ui.GOOD)
+                self.load("The hero did not change. The preview still holds.", ui.GOOD)
         self.start("check", done)
 
     # ── the preview ──
@@ -553,7 +553,7 @@ class ScenesPage(LivePage):
             with_faces = plan.get("by") == "faces"
             self.view.setVisible(with_faces)
             faces = with_faces and not self.whole
-            self.view.setText("Images entières" if faces else "Visages")
+            self.view.setText("Full frames" if faces else "Faces")
             size = FACE if faces else SMALL
             self.rows.setColumnHidden(1, not faces)
             for n in (2, 3):
@@ -566,13 +566,13 @@ class ScenesPage(LivePage):
             self.lead.setPixmap(self.picture(hero["after"]))
             hero_face = ui.plain_icon(self.picture(hero["face"][0], FACE)) if faces else None
             unsure = sum(bool(r["doubt"]) for r in shots)
-            text = [f"Héros{' proposé par ShotMatch' if plan['picked'] else ''} : {hero['name']}",
-                    plural(len(shots)) + (f", dont {unsure} à regarder d'abord" if unsure else "")
-                    + ". Images approximatives, pour comparer."]
+            text = [f"Hero{' suggested by ShotMatch' if plan['picked'] else ''} : {hero['name']}",
+                    plural(len(shots)) + (f", {unsure} to look at first" if unsure else "")
+                    + ". Approximate images, for comparison."]
             if plan.get("asked") == "faces" and not with_faces:
-                text.append("Le visage du héros est trop petit ou caché. Match fait sur le décor.")
+                text.append("The hero's face is too small or hidden. Matched on the set.")
             if plan.get("missing"):
-                text.append(f"{plural(plan['missing'])} sans image, laissé(s) de côté.")
+                text.append(f"{plural(plan['missing'])} without an image, left aside.")
             self.lead_text.setText("\n".join(text))
             for r in sorted(shots, key=lambda r: (not r["doubt"], -len(r["doubt"]))):
                 row = QTreeWidgetItem(["", "", "", "", f"{r['stops']:+.2f}" if r["gain"] else "",
@@ -653,22 +653,22 @@ class ScenesPage(LivePage):
         self.back.setEnabled(on and bool(self.past))
         self.pick.setEnabled(on and real and len(picked) == 1 and picked[0]["linear"])
         self.offer.setEnabled(on and real and len(clips) > 1)
-        self.turn.setText("Voir les plans" if seeing else "Voir l'aperçu")
+        self.turn.setText("Show shots" if seeing else "Show preview")
         self.by.setVisible(not seeing and not self.active())
         self.turn.setVisible(bool(self.plan) and not self.active())
         self.recheck.setEnabled(on and bool(self.plan))
         self.restore.setEnabled(on and bool(self.batch()))
         if seeing:
-            stale = self.status(self.scene) == "À refaire"
+            stale = self.status(self.scene) == "To redo"
             n = len(self.chosen())
-            self.go.setText("Refaire l'aperçu" if stale else f"Écrire {plural(n)}")
+            self.go.setText("Redo preview" if stale else f"Write {plural(n)}")
             self.go.setEnabled(on and (stale or n > 0))
         else:
-            self.go.setText("Matcher la scène")
+            self.go.setText("Match scene")
             self.go.setEnabled(on and real and len(clips) > 1)
 
     def act(self):
-        if self.stack.currentIndex() == 1 and self.status(self.scene) != "À refaire":
+        if self.stack.currentIndex() == 1 and self.status(self.scene) != "To redo":
             self.write()
         else:
             self.preview()
@@ -678,8 +678,8 @@ class ScenesPage(LivePage):
         """What would stop ShotMatch, said here in plain words."""
         mixed = self.members(MIXED)
         if mixed:
-            self.say(f"{plural(len(mixed))} avec plusieurs flags. Ouvre « Plusieurs flags » et donne-leur une "
-                     "seule scène.", ui.WARN)
+            self.say(f"{plural(len(mixed))} with several flags. Open “Several flags” and give them "
+                     "a single scene.", ui.WARN)
             return False
         double = {}
         for c in self.clips:
@@ -687,7 +687,7 @@ class ScenesPage(LivePage):
                 double.setdefault(scene_of(c), []).append(c)
         for s, found in double.items():
             if len(found) > 1:
-                self.say(f"{scene_name(s)} a {len(found)} héros. Choisis-en un seul.", ui.WARN)
+                self.say(f"{scene_name(s)} has {len(found)} heroes. Choose only one.", ui.WARN)
                 return False
         return True
 
@@ -699,29 +699,29 @@ class ScenesPage(LivePage):
         def done(_):
             self.moved.pop(scene, None)
             self.fresh.setChecked(False)
-            self.load("Aperçu prêt. Rien n'a été écrit.", ui.GOOD)
+            self.load("Preview ready. Nothing was written.", ui.GOOD)
             self.when_free(lambda: (self.stack.setCurrentIndex(1), self.enable()))
         self.start("preview", done, "--by", self.by.currentData(), *(["--recapture"] if self.fresh.isChecked() else []))
 
     def write(self):
         ids = self.chosen()
-        if not ui.confirm(self, f"Écrire le match de {plural(len(ids))}, {scene_name(self.scene)} ?\n\n"
-                                "1. Dans la page Color, affiche le layer 3 dans l'éditeur de nodes.\n"
-                                "2. Laisse Resolve tranquille jusqu'à la fin. Il change de page et éteint des nodes "
-                                "un moment, puis remet tout.\n\n"
-                                "Le Gain du node « Linear » est remplacé dans la version actuelle de chaque plan. "
-                                "L'app note le Gain d'avant, pour « Remettre comme avant »."):
+        if not ui.confirm(self, f"Write the match of {plural(len(ids))}, {scene_name(self.scene)} ?\n\n"
+                                "1. On the Color page, show layer 3 in the node editor.\n"
+                                "2. Leave Resolve alone until the end. It changes page and turns nodes off "
+                                "for a while, then puts everything back.\n\n"
+                                "The Gain of the “Linear” node is replaced in the current version of each shot. "
+                                "The app keeps the previous Gain, for “Restore previous”."):
             return
         path = self.base() / "ids.json"
         path.write_text(json.dumps(ids), encoding="utf-8")
 
         def done(r):
-            text = f"{plural(r['done'])} écrit{'s' * (r['done'] > 1)} et contrôlé{'s' * (r['done'] > 1)} sur l'image."
+            text = f"{plural(r['done'])} written and checked on the image."
             if r["halted"]:
                 text = r["halted"] + " " + text
             if r["left"]:
                 name, why = r["left"][0]
-                text += (f" {plural(len(r['left']))} laissé{'s' * (len(r['left']) > 1)} tel quel : "
+                text += (f" {plural(len(r['left']))} left as is : "
                          f"{name}, {why}" + ("…" if len(r["left"]) > 1 else "."))
             self.pix.clear()
             self.load(text, ui.WARN if r["left"] or r["halted"] else ui.GOOD)
@@ -734,28 +734,28 @@ class ScenesPage(LivePage):
         if any("after" in x for x in last["items"]):
             self.undo_version(last)
             return
-        if not ui.confirm(self, f"Remettre le Gain d'avant sur {plural(len(last['items']))}, "
+        if not ui.confirm(self, f"Restore the previous Gain on {plural(len(last['items']))}, "
                                 f"{scene_name(self.scene)} ?\n\n"
-                                "1. Dans la page Color, affiche le layer 3 dans l'éditeur de nodes.\n"
-                                "2. Laisse Resolve tranquille jusqu'à la fin.\n\n"
-                                "Un plan regradé depuis est laissé tel quel."):
+                                "1. On the Color page, show layer 3 in the node editor.\n"
+                                "2. Leave Resolve alone until the end.\n\n"
+                                "A shot regraded since is left as it is."):
             return
 
         def done(r):
-            text = f"{plural(r['done'])} remis comme avant."
+            text = f"{plural(r['done'])} put back."
             if r["halted"]:
                 text = r["halted"] + " " + text
             if r["left"]:
                 name, why = r["left"][0]
-                text += f" {plural(len(r['left']))} laissé(s) tel(s) quel(s) : {name}, {why}."
+                text += f" {plural(len(r['left']))} left as is : {name}, {why}."
             self.pix.clear()
             self.load(text, ui.WARN if r["left"] or r["halted"] else ui.GOOD)
         self.start("undo", done)
 
     def undo_version(self, last: dict):
         """A match of before 2026-12-23 : it sits in a version of its own."""
-        if not ui.confirm(self, f"Recharger la version d'avant sur {plural(len(last['items']))} ?\n\n"
-                                "La version « ShotMatch » reste dans Resolve, rien n'est supprimé."):
+        if not ui.confirm(self, f"Load the previous version on {plural(len(last['items']))} ?\n\n"
+                                "The “ShotMatch” version stays in Resolve, nothing is deleted."):
             return
         self.busy = True
         self.enable()
@@ -772,11 +772,11 @@ class ScenesPage(LivePage):
                     b["items"] = [x for x in b["items"] if names and x["uid"] not in r["done"]]
             self.keep([b for b in batches if b["items"]])
             self.pix.clear()
-            text = f"{plural(len(r['done']))} remis comme avant."
+            text = f"{plural(len(r['done']))} put back."
             if r["changed"]:
-                text += f" {plural(r['changed'])} sur une autre version, laissé(s) tels quels."
+                text += f" {plural(r['changed'])} on another version, left as they are."
             if names:
-                text += f" Refusé par Resolve : {', '.join(sorted(names)[:3])}."
+                text += f" Refused by Resolve : {', '.join(sorted(names)[:3])}."
             self.load(text, ui.BAD if names else ui.GOOD)
         self.link.ask("load_versions", done, items=last["items"])
 
@@ -792,13 +792,13 @@ class ScenesPage(LivePage):
 
     def start(self, job: str, after, *more: str):
         if self.active() or self.link.writing():
-            self.say("Resolve finit une autre action. Réessaie dans un instant.", ui.WARN)
+            self.say("Resolve is finishing another action. Try again in a moment.", ui.WARN)
             return
         if job not in ("apply", "undo") and not self.warned:       # those ask for themselves, every time
-            if not ui.confirm(self, "ShotMatch va travailler dans Resolve. Tu vas voir la page Edit s'ouvrir et "
-                                    "des nodes s'éteindre, le temps de prendre les images. Ensuite les nodes se "
-                                    "rallument et ta page revient.\n\nCompte environ une seconde par plan la "
-                                    "première fois. Aucun grade n'est modifié.\n\nCommencer ?"):
+            if not ui.confirm(self, "ShotMatch is about to work in Resolve. You will see the Edit page open and "
+                                    "nodes turn off while it captures the frames. Then the nodes come "
+                                    "back on and your page returns.\n\nAllow about one second per shot the "
+                                    "first time. No grade is changed.\n\nStart ?"):
                 return
             self.warned = True
         self.job, self.after = job, after
@@ -808,17 +808,17 @@ class ScenesPage(LivePage):
                 "--folder", str(self.folder(scene="map") if job == "map" else self.folder()), *more]
         if frames := self.settings.value("scenes/frames"):
             args += ["--frames", frames]
-        self.link.locked = "ShotMatch travaille dans Resolve. Attends qu'il ait fini."
+        self.link.locked = "ShotMatch is working in Resolve. Wait until it is done."
         self.bar.setRange(0, 0)
         self.running.emit(True)
-        self.say("ShotMatch démarre. Resolve passe sur la page Edit, laisse-le tranquille.")
+        self.say("ShotMatch is starting. Resolve goes to the Edit page, leave it alone.")
         self.process.start(str(ui.PYTHON), args)
         self.enable()
 
     def halt(self):
         """Ask, never kill : the nodes ShotMatch turned off must come back on first."""
         self.stop.setEnabled(False)
-        self.say("J'arrête après ce plan…")
+        self.say("Stopping after this shot…")
         self.process.closeWriteChannel()
 
     def shut(self) -> bool:
@@ -840,7 +840,7 @@ class ScenesPage(LivePage):
                 self.bar.setRange(0, total)
                 self.bar.setValue(n)
                 if self.stop.isEnabled():
-                    self.say(f"{what} {n} / {total}. Laisse Resolve tranquille.")
+                    self.say(f"{what} {n} / {total}. Leave Resolve alone.")
             elif "done" in m:
                 self.result = m["done"]
             elif "error" in m:
@@ -848,7 +848,7 @@ class ScenesPage(LivePage):
 
     def failed(self, error):
         if error == QProcess.FailedToStart:
-            self.error = "Python n'a pas démarré."
+            self.error = "Python did not start."
             self.finished()
 
     def finished(self, *_):
@@ -861,5 +861,5 @@ class ScenesPage(LivePage):
         if self.result is not None and after:
             after(self.result)
             return
-        self.load(self.error or "ShotMatch s'est arrêté sans réponse. Regarde dans Resolve si des nodes sont "
-                  "restés éteints, et si des plans ont gardé une version « Avant ShotMatch ».", ui.BAD)
+        self.load(self.error or "ShotMatch stopped without an answer. Check in Resolve whether nodes "
+                  "stayed off, and whether shots kept a “Before ShotMatch” version.", ui.BAD)

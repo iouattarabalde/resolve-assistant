@@ -56,7 +56,7 @@ class LiveNotes(Desk):
         n.topLevelItem(1).setCheckState(0, Qt.Checked)
         self.wait(lambda: len(self.rows()) == 2, "ticked row leaves the to-do list")
         self.assertEqual(self.get()["moves"], ["01:00:02:12"])            # a tick does not move
-        self.assertEqual(self.page.count.text(), "1 / 3 faites")
+        self.assertEqual(self.page.count.text(), "1 / 3 done")
         self.assertNotIn("cras", (self.root / "home" / "notes.json").read_text("utf-8"))
         self.page.all.click()
         self.assertEqual(len(self.rows()), 3)
@@ -69,7 +69,7 @@ class LiveNotes(Desk):
         self.w.close()
         self.assertEqual(self.link.process.state().value, 0)
         self.w = self.window()
-        self.wait(lambda: self.page.count.text() == "1 / 3 faites", "ticks kept")
+        self.wait(lambda: self.page.count.text() == "1 / 3 done", "ticks kept")
 
     def test_changes_in_resolve(self):
         self.ready()
@@ -83,7 +83,7 @@ class LiveNotes(Desk):
         self.link.waiting[self.link.count] = ("thumb", lambda r, e: answers.append(e))
         self.link.tell({"n": self.link.count, "do": "add_markers", "timeline": "t1", "markers": []})
         self.wait(lambda: answers, "a late action is refused")
-        self.assertIn("a changé", answers[0])
+        self.assertIn("changed in the meantime", answers[0])
         self.put(markers={"20": START["markers"]["10"]})
         self.wait(lambda: len(self.rows()) == 1, "markers read again")
         self.assertNotIn("moves", self.get())
@@ -93,12 +93,12 @@ class LiveNotes(Desk):
         self.put(clips=START["clips"] + [{"name": "C.mov", "a": 160, "b": 200}], tc="01:00:07:00")
         self.wait(lambda: self.page.shot.text() == "C.mov", "edit read again")
         self.put(rendering=True)
-        self.wait(lambda: "Rendu" in self.page.state.text(), "render")
+        self.wait(lambda: "Rendering" in self.page.state.text(), "render")
         self.link.live = True                                             # a click just before we knew
         self.link.ask("remove_markers", lambda r, e: answers.append(e), token="x")
         self.wait(lambda: len(answers) == 2, "an answer comes even then")
         self.put(rendering=False, timeline=None)
-        self.wait(lambda: "Ouvre une timeline" in self.page.state.text(), "no timeline")
+        self.wait(lambda: "Open a timeline" in self.page.state.text(), "no timeline")
 
     def test_write_edit_delete_undo(self):
         self.ready()
@@ -141,8 +141,8 @@ class LiveNotes(Desk):
         self.assertEqual([o[2] for o in self.page.book.others(self.page.key)], [2])
         self.page.carry(self.page.book.others(self.page.key)[0][0])
         self.assertEqual(self.row("Sur B").text(1), "01:00:00:12")
-        self.assertEqual(self.row("Sur le deuxième A").text(1), "plan absent")    # other source part
-        self.assertIn("1 plan(s) absent", self.page.state.text())
+        self.assertEqual(self.row("Sur le deuxième A").text(1), "clip missing")    # other source part
+        self.assertIn("1 clip(s) missing", self.page.state.text())
         self.page.carry(self.page.book.others(self.page.key)[0][0])
         self.assertEqual(self.rows().count("Sur B"), 1)                   # twice does not double
         self.page.clicked(self.row("Sur le deuxième A"), 1)               # nowhere to go : no move
@@ -190,7 +190,7 @@ class LiveNotes(Desk):
         self.w.close()
         self.put(open=False)
         self.w = self.window()
-        self.wait(lambda: "fermé" in self.page.state.text() and self.link.process.state().value == 2, "closed")
+        self.wait(lambda: "closed" in self.page.state.text() and self.link.process.state().value == 2, "closed")
         self.assertFalse(self.page.write.isEnabled())
         self.put(open=True)
         self.wait(lambda: len(self.rows()) == 3, "opened")
@@ -216,7 +216,7 @@ class Paste(Desk):
             w.setCurrentIndex(w.findData(v)) if f["kind"] == "choice" else (
                 w.setPlainText if f["kind"] == "notes" else w.setText)(v)
         self.page.start()
-        self.wait(lambda: not self.page.active() and self.page.status.text() != "En cours…", "script")
+        self.wait(lambda: not self.page.active() and self.page.status.text() != "Running…", "script")
         self.wait(lambda: self.link.live, "live")
 
     def test_send_and_take_back(self):
@@ -225,18 +225,18 @@ class Paste(Desk):
         self.assertEqual(len(self.get()["markers"]), 3)                   # nothing before the click
         self.shot("paste")
         self.page.send.click()
-        self.wait(lambda: "ajouté" in self.page.status.text(), "sent")
+        self.wait(lambda: "added" in self.page.status.text(), "sent")
         m = self.get()["markers"]
         self.assertEqual(len(m), 7)
         self.assertEqual((m["0"]["name"], m["1"]["name"], m["1"]["duration"]), ("Très beau", "Noirs", 48))
-        self.assertIn("1 décalé", self.page.status.text())
+        self.assertIn("1 moved", self.page.status.text())
         self.page.back.click()
-        self.wait(lambda: "retiré" in self.page.status.text(), "taken back")
+        self.wait(lambda: "removed" in self.page.status.text(), "taken back")
         self.assertEqual(self.get()["markers"], START["markers"])         # the client's are intact
 
     def test_refusals_write_nothing(self):
-        for args, why in ((("00:30 x",), "après la fin"), (("00:01 x", "00:00:00:00"), "commence à"),
-                          (("00:01 x", "01:00:00:00", "25"), "cadence")):
+        for args, why in ((("00:30 x",), "after the end"), (("00:01 x", "00:00:00:00"), "starts at"),
+                          (("00:01 x", "01:00:00:00", "25"), "frame rate")):
             self.prepare(*args)
             self.page.send.click()
             self.wait(lambda: why in self.page.status.text(), why)

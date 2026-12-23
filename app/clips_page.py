@@ -1,4 +1,4 @@
-"""Grader > Trouver des plans : filter the clips of the timeline, then act on the ones found."""
+"""Grade > Find clips : filter the clips of the timeline, then act on the ones found."""
 from __future__ import annotations
 
 from collections import Counter
@@ -14,9 +14,9 @@ COLORS = ["Orange", "Apricot", "Yellow", "Lime", "Olive", "Green", "Teal", "Navy
           "Violet", "Pink", "Tan", "Beige", "Brown", "Chocolate"]
 FLAGS = ["Blue", "Cyan", "Green", "Yellow", "Red", "Pink", "Purple", "Fuchsia", "Rose", "Lavender",
          "Sky", "Mint", "Lemon", "Sand", "Cocoa", "Cream"]
-FIELDS = [("codec", "Codec"), ("resolution", "Résolution"), ("fps", "Cadence"), ("bits", "Bits"),
-          ("camera", "Caméra"), ("color", "Couleur"), ("flag", "Drapeau"), ("group", "Groupe")]
-STATES = {"": "Actifs et désactivés", "on": "Actifs", "off": "Désactivés", "offline": "Média offline"}
+FIELDS = [("codec", "Codec"), ("resolution", "Resolution"), ("fps", "Frame rate"), ("bits", "Bits"),
+          ("camera", "Camera"), ("color", "Color"), ("flag", "Flag"), ("group", "Group")]
+STATES = {"": "Enabled and disabled", "on": "Enabled", "off": "Disabled", "offline": "Offline media"}
 NONE = "\0"                                     # "no value", not the same as "any value"
 UNDO = 20
 
@@ -42,7 +42,7 @@ def classes(clips: list[dict], field: str) -> list[tuple[str, list[str]]]:
     """Clips by value of a field, the largest class first. Clips without a value stay out."""
     found: dict[str, list[str]] = {}
     for c in clips:
-        v = ("Offline" if c.get("offline") else "En ligne") if field == "offline" else c.get(field)
+        v = ("Offline" if c.get("offline") else "Online") if field == "offline" else c.get(field)
         if v:
             found.setdefault(v, []).append(c["uid"])
     return sorted(found.items(), key=lambda x: (-len(x[1]), x[0]))
@@ -59,18 +59,18 @@ class ClipsPage(LivePage):
         self.past: list[dict] = []
 
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Nom ou reel")
+        self.search.setPlaceholderText("Name or reel")
         self.search.setClearButtonEnabled(True)
         self.status = QComboBox()
         for k, v in STATES.items():
             self.status.addItem(v, k)
-        self.start, self.end = QPushButton("Début ici"), QPushButton("Fin ici")
+        self.start, self.end = QPushButton("Start here"), QPushButton("End here")
         for n, b in enumerate((self.start, self.end)):
-            b.setToolTip("Limite la recherche à partir de la tête de lecture" if n == 0
-                         else "Limite la recherche jusqu'à la tête de lecture")
+            b.setToolTip("Search only from the playhead on" if n == 0
+                         else "Search only up to the playhead")
             b.clicked.connect(lambda _=0, n=n: self.set_zone(n))
-        self.clear = QPushButton("Effacer")
-        self.refresh = QPushButton("Actualiser")
+        self.clear = QPushButton("Clear")
+        self.refresh = QPushButton("Refresh")
         top = QHBoxLayout()
         top.setSpacing(8)
         top.addWidget(self.search, 1)
@@ -92,24 +92,24 @@ class ClipsPage(LivePage):
         row.setSpacing(8)
         row.addWidget(self.status)
         row.addWidget(self.count, 1)
-        self.regroup = QCheckBox("Même les plans déjà groupés")
+        self.regroup = QCheckBox("Include clips already in a group")
         row.addWidget(self.regroup)
 
-        self.list = ui.table(["Timecode", "Plan", "Codec", "Résolution", "Groupe", "Drapeaux"],
+        self.list = ui.table(["Timecode", "Clip", "Codec", "Resolution", "Group", "Flags"],
                              [120, 200, 150, 90, 110], many=True)
         self.list.setUniformRowHeights(True)
 
         self.what = QComboBox()
-        for name, data in (("Couleur", "color"), ("Drapeau", "flag"), ("Groupe", "group"),
-                           ("Activer", "on"), ("Désactiver", "off"),
-                           ("Classer par couleur", "by_color"), ("Classer en groupes", "by_group")):
+        for name, data in (("Color", "color"), ("Flag", "flag"), ("Group", "group"),
+                           ("Enable", "on"), ("Disable", "off"),
+                           ("Sort by color", "by_color"), ("Sort into groups", "by_group")):
             self.what.addItem(name, data)
         self.value = QComboBox()
         self.value.setMinimumWidth(110)
-        self.run = QPushButton("Appliquer")
+        self.run = QPushButton("Apply")
         self.run.setProperty("primary", True)
-        self.back = QPushButton("Annuler")
-        self.back.setToolTip("Remet ce que la dernière action a remplacé")
+        self.back = QPushButton("Undo")
+        self.back.setToolTip("Puts back what the last action replaced")
         self.back.setEnabled(False)
         act = QHBoxLayout()
         act.setSpacing(8)
@@ -196,9 +196,9 @@ class ClipsPage(LivePage):
             box.clear()
             box.addItem(name, None)
             for v, n in sorted(tally.items(), key=lambda x: (x[0] == NONE, x[0].casefold())):
-                box.addItem(f"{'Sans' if v == NONE else v}  ({n})", v)
+                box.addItem(f"{'None' if v == NONE else v}  ({n})", v)
             if old is not None and box.findData(old) < 0:
-                box.addItem(f"{'Sans' if old == NONE else old}  (0)", old)    # keep the filter on
+                box.addItem(f"{'None' if old == NONE else old}  (0)", old)    # keep the filter on
             box.setCurrentIndex(max(0, box.findData(old)))
         self.filling = False
 
@@ -238,14 +238,14 @@ class ClipsPage(LivePage):
             if not c["enabled"] or c.get("offline"):
                 for n in range(6):
                     row.setForeground(n, ui.QColor(ui.GREY))
-                row.setToolTip(0, "Média offline" if c.get("offline") else "Désactivé")
+                row.setToolTip(0, "Offline media" if c.get("offline") else "Disabled")
             rows.append(row)
         self.list.blockSignals(True)
         self.list.clear()
         self.list.addTopLevelItems(rows)
         self.list.blockSignals(False)
-        zone = "" if self.zone == [None, None] else "  ·  zone limitée"
-        self.count.setText(f"{len(self.found)} / {len(self.clips)} plans{zone}")
+        zone = "" if self.zone == [None, None] else "  ·  limited range"
+        self.count.setText(f"{len(self.found)} / {len(self.clips)} clips{zone}")
         self.name_button()
 
     def clicked(self, row: QTreeWidgetItem, _column: int):
@@ -260,7 +260,7 @@ class ClipsPage(LivePage):
 
     def name_button(self):
         n = len(self.targets())
-        self.run.setText(f"Appliquer à {n} plan{'s' * (n > 1)}")
+        self.run.setText(f"Apply to {n} clip{'s' * (n > 1)}")
         self.enable()
 
     def choices(self):
@@ -270,18 +270,18 @@ class ClipsPage(LivePage):
         if what in ("color", "flag"):
             for c in COLORS if what == "color" else FLAGS:
                 self.value.addItem(ui.dot(c), c, c)
-            self.value.addItem("Aucune couleur" if what == "color" else "Aucun drapeau", "")
+            self.value.addItem("No color" if what == "color" else "No flag", "")
         elif what == "group":
             for g in sorted({c["group"] for c in self.clips if c["group"]}):
                 self.value.addItem(g, g)
-            self.value.addItem("Aucun groupe", "")
+            self.value.addItem("No group", "")
             self.value.setCurrentText("")
-            self.value.lineEdit().setPlaceholderText("Nom du groupe")
+            self.value.lineEdit().setPlaceholderText("Group name")
         elif what.startswith("by_"):
             for f, name in FIELDS[:5]:
                 self.value.addItem(name, f)
             if what == "by_color":
-                self.value.addItem("Média offline", "offline")
+                self.value.addItem("Offline media", "offline")
         self.value.setVisible(what not in ("on", "off"))
         self.regroup.setVisible("group" in what)
 
@@ -289,29 +289,29 @@ class ClipsPage(LivePage):
         """What a click would do : the kind of change, the jobs, and the sentence to confirm."""
         clips, what = self.targets(), self.what.currentData()
         uids = [c["uid"] for c in clips]
-        n = f"{len(uids)} plan{'s' * (len(uids) > 1)}"
+        n = f"{len(uids)} clip{'s' * (len(uids) > 1)}"
         if what in ("on", "off"):
             return "enabled", [{"uids": uids, "value": what == "on"}], f"{self.what.currentText()} {n}"
         if what in ("color", "flag"):
             v = self.value.currentData()
             word = self.what.currentText().lower()
             return what, [{"uids": uids, "value": v}], (f"{n}, {word} {v}" if v
-                                                        else f"{n}, retirer : {word}")
+                                                        else f"{n}, remove : {word}")
         if what == "group":
             name = self.value.currentText().strip()
-            if name == "Aucun groupe":
-                return "group", [{"uids": uids, "value": ""}], f"{n}, sortir du groupe"
+            if name == "No group":
+                return "group", [{"uids": uids, "value": ""}], f"{n}, take out of the group"
             if not name:
-                self.say("Écris le nom du groupe.", ui.WARN)
+                self.say("Type the name of the group.", ui.WARN)
                 return None
-            return "group", [{"uids": uids, "value": name}], f"{n}, groupe {name}"
+            return "group", [{"uids": uids, "value": name}], f"{n}, group {name}"
         field = self.value.currentData()
         found = classes(clips, field)
         if not found:
-            self.say(f"Aucun de ces plans n'a de valeur pour « {self.value.currentText()} ».", ui.WARN)
+            self.say(f"None of these clips has a value for “{self.value.currentText()}”.", ui.WARN)
             return None
         if what == "by_color" and len(found) > len(COLORS):
-            self.say(f"{len(found)} valeurs pour {len(COLORS)} couleurs. Filtre d'abord.", ui.WARN)
+            self.say(f"{len(found)} values for {len(COLORS)} colors. Filter first.", ui.WARN)
             return None
         # colors far apart first, so two classes never look alike
         order = [COLORS[i * 5 % 16] for i in range(16)]
@@ -321,8 +321,8 @@ class ClipsPage(LivePage):
                  for i, (k, u) in enumerate(found)]
         left = len(clips) - sum(len(u) for _, u in found)
         return ("color" if what == "by_color" else "group"), jobs, "\n".join(
-            lines[:16] + ([f"et {len(lines) - 16} autres classes"] if len(lines) > 16 else [])
-            + ([f"{left} sans valeur, laissés tels quels"] if left else []))
+            lines[:16] + ([f"and {len(lines) - 16} other classes"] if len(lines) > 16 else [])
+            + ([f"{left} without a value, left as they are"] if left else []))
 
     def act(self):
         plan = self.plan()
@@ -330,8 +330,8 @@ class ClipsPage(LivePage):
             return
         what, jobs, text = plan
         if what == "group":
-            text += "\n\nChanger de groupe change le Pre-Clip et le Post-Clip, donc l'image."
-        if not ui.confirm(self, text + "\n\nAppliquer dans Resolve ?"):
+            text += "\n\nChanging the group changes the Pre-Clip and the Post-Clip, so the image too."
+        if not ui.confirm(self, text + "\n\nApply in Resolve ?"):
             return
         self.busy = True
         self.enable()
@@ -344,13 +344,13 @@ class ClipsPage(LivePage):
             if r["undo"]["items"]:
                 self.past.append(r["undo"])
                 del self.past[:-UNDO]
-            said = [f"{r['done']} plan(s) changé(s)"]
+            said = [f"{r['done']} clip(s) changed"]
             if r["same"]:
-                said.append(f"{r['same']} l'étaient déjà")
+                said.append(f"{r['same']} already set")
             if r["skipped"]:
-                said.append(f"{r['skipped']} déjà dans un autre groupe, non touchés")
+                said.append(f"{r['skipped']} already in another group, not touched")
             if r["failed"]:
-                said.append(f"{len(r['failed'])} refusé(s) par Resolve ({', '.join(r['failed'][:3])})")
+                said.append(f"{len(r['failed'])} refused by Resolve ({', '.join(r['failed'][:3])})")
             self.load(", ".join(said) + ".", ui.BAD if r["failed"] else ui.GOOD)
         self.link.ask("apply", done, what=what, jobs=jobs, regroup=self.regroup.isChecked())
 
@@ -367,10 +367,10 @@ class ClipsPage(LivePage):
                 self.load(error, ui.BAD)
                 return
             self.past.pop()
-            said = [f"{r['done']} plan(s) remis comme avant"]
+            said = [f"{r['done']} clip(s) put back"]
             if r["changed"]:
-                said.append(f"{r['changed']} modifié(s) depuis, laissé(s) tels quels")
+                said.append(f"{r['changed']} changed since, left as they are")
             if r["failed"]:
-                said.append(f"{len(r['failed'])} refusé(s) par Resolve")
+                said.append(f"{len(r['failed'])} refused by Resolve")
             self.load(", ".join(said) + ".", ui.BAD if r["failed"] else ui.GOOD)
         self.link.ask("undo", done, **last)

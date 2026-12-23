@@ -59,9 +59,9 @@ def question(parent, text: str) -> QMessageBox:
     box.setWindowTitle("Color Assistant")
     box.setTextFormat(Qt.PlainText)
     box.setText(text)
-    yes = box.addButton("Oui", QMessageBox.AcceptRole)
+    yes = box.addButton("Yes", QMessageBox.AcceptRole)
     yes.setProperty("primary", True)
-    box.setEscapeButton(box.addButton("Annuler", QMessageBox.RejectRole))
+    box.setEscapeButton(box.addButton("Cancel", QMessageBox.RejectRole))
     box.setDefaultButton(yes)
     return box
 

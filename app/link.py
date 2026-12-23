@@ -8,11 +8,11 @@ from PySide6.QtWidgets import QLabel, QWidget
 
 import ui
 
-STATES = {"closed": "Resolve est fermé. J'attends qu'il s'ouvre.",
-          "no_timeline": "Ouvre une timeline dans Resolve.",
-          "rendering": "Rendu en cours. Je reprends après.",
-          "no_api": "L'API de Resolve est introuvable.",
-          "error": "Resolve ne répond pas comme prévu. Je réessaie."}
+STATES = {"closed": "Resolve is closed. Waiting for it to open.",
+          "no_timeline": "Open a timeline in Resolve.",
+          "rendering": "Rendering. This resumes when it is done.",
+          "no_api": "The Resolve API was not found.",
+          "error": "Resolve is not answering as expected. Trying again."}
 
 
 READS = {"thumb", "list_clips", "list_nodes", "check", "render_info", "list_scenes",
@@ -79,10 +79,10 @@ class Link(QObject):
 
     def ended(self, *_):
         self.set_live(False, STATES["closed"] if self.closing
-                      else "Le lecteur de Resolve s'est arrêté. Je le relance.")
+                      else "The Resolve reader stopped. Restarting it.")
         waiting, self.waiting = self.waiting, {}
         for _, done in waiting.values():
-            done(None, "La connexion à Resolve s'est coupée. Vérifie dans Resolve ce qui a été fait.")
+            done(None, "The connection to Resolve was lost. Check in Resolve what was done.")
         if not self.closing:
             QTimer.singleShot(2000, lambda: self.users and self.start())
 

@@ -5,7 +5,9 @@ Set COLO_SHOTS to a folder to keep a picture of each state.
 """
 from __future__ import annotations
 
+import ast
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -62,20 +64,20 @@ class App(unittest.TestCase):
         src, arc = self.root / "-- projet é", self.root / "arc"      # a hostile name on purpose
         src.mkdir(), arc.mkdir()
         (src / "a.mov").write_bytes(b"x" * 1000)
-        self.assertEqual(self.run_tool("copy", src, arc), "Copie complète")
-        self.assertEqual(self.run_tool("verify", arc / src.name), "Archive intacte")
+        self.assertEqual(self.run_tool("copy", src, arc), "Copy complete")
+        self.assertEqual(self.run_tool("verify", arc / src.name), "Archive intact")
         (arc / src.name / "a.mov").write_bytes(b"y" * 1000)
-        self.assertEqual(self.run_tool("verify", arc / src.name), "Archive endommagée ou incomplète")
+        self.assertEqual(self.run_tool("verify", arc / src.name), "Archive damaged or incomplete")
         self.assertIn("a.mov", self.w.view.toPlainText())
-        self.assertIn("manquent ou diffèrent", self.run_tool("compare", src, arc / src.name))
+        self.assertIn("missing or different", self.run_tool("compare", src, arc / src.name))
 
     def test_cut_report_is_shown(self):
         old, new = self.root / "v1.edl", self.root / "v2.edl"
         old.write_text(EDL)
         new.write_text(EDL + "002  AX  V  C  00:00:01:00 00:00:02:00 01:00:02:00 01:00:03:00\n"
                              "* FROM CLIP NAME: NEW.mov\n")
-        self.assertEqual(self.run_tool("cut", old, new, ""), "Il manque : Cadence")
-        self.assertEqual(self.run_tool("cut", old, new, "24"), "Il y a des plans à refaire")
+        self.assertEqual(self.run_tool("cut", old, new, ""), "Missing : Frame rate")
+        self.assertEqual(self.run_tool("cut", old, new, "24"), "Some shots need work")
         self.assertIn("NEW : new clip", self.w.view.toPlainText())
         self.assertFalse(self.w.open.isHidden())
 
@@ -89,33 +91,44 @@ class App(unittest.TestCase):
         cut = self.root / "cut.edl"
         cut.write_text(EDL)
         self.assertEqual(self.run_tool("prep", src, cut),
-                         "Rien de bloquant, avec des avertissements à lire")      # no reference
-        self.assertEqual(self.run_tool("qc", out, src, cut), "Aucun échec")
+                         "Nothing blocking, with warnings to read")      # no reference
+        self.assertEqual(self.run_tool("qc", out, src, cut), "No failures")
         self.assertIn("A001", self.w.view.toPlainText())
         self.assertIsNotNone(self.w.report)                       # the full report, not the log
 
     def test_pasted_notes(self):
         text = "00:10 à 00:12 La forêt est trop sombre\n\n00:31 Peau trop chaude"
-        self.assertEqual(self.run_tool("notes", text, "T_Notes", "24"), "Marqueurs prêts")
+        self.assertEqual(self.run_tool("notes", text, "T_Notes", "24"), "Markers ready")
         self.assertIn("La forêt est trop sombre", self.w.view.toPlainText())
         self.assertTrue((self.root / "marker_edls" / "T_Notes_markers.edl").is_file())
         self.win.settings.sync()
         saved = (self.root / "home" / "settings.ini").read_text()
         self.assertIn("T_Notes", saved)
         self.assertNotIn("sombre", saved)
-        self.assertIn("N'a pas pu rouler", self.run_tool("notes", "00:99 x", "T", "24"))
+        self.assertIn("Could not run", self.run_tool("notes", "00:99 x", "T", "24"))
 
     def test_failures_never_look_like_results(self):
-        self.assertEqual(self.run_tool("prep", ""), "Il manque : Livraison")
-        self.assertIn("Introuvable", self.run_tool("prep", self.root / "nope"))
+        self.assertEqual(self.run_tool("prep", ""), "Missing : Delivery")
+        self.assertIn("Not found", self.run_tool("prep", self.root / "nope"))
         empty = self.root / "empty"
         empty.mkdir()
-        self.assertIn("N'a pas pu rouler", self.run_tool("prep", empty))
+        self.assertIn("Could not run", self.run_tool("prep", empty))
 
     def test_a_crash_is_not_a_result(self):
         ui.REPO = self.root
         (self.root / "prep_report.py").write_text("raise KeyError('x')\n")      # Python exits with 1
-        self.assertIn("N'a pas pu rouler", self.run_tool("prep", self.root))
+        self.assertIn("Could not run", self.run_tool("prep", self.root))
+
+    def test_the_interface_is_in_english(self):
+        """Every text of the window and of its workers. Comments and docstrings do not count."""
+        french = re.compile(r"[àâçéèêëîïôùûœ«»]|\b(le|la|les|des|une?|du|est|dans|avec|pour|aucune?|rien|pas)\b", re.I)
+        workers = ("resolve_actions.py", "resolve_watch.py", "scene_match.py", "face_match.py")
+        for path in [*(REPO / "app").glob("*.py"), *(REPO / w for w in workers)]:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            notes = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Expr)}
+            for n in ast.walk(tree):
+                if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in notes:
+                    self.assertIsNone(french.search(n.value), f"{path.name}:{n.lineno} {n.value!r}")
 
     def test_every_page_has_a_place(self):
         placed = [i for _, ids in colo.PLACES for i in ids]
@@ -134,12 +147,12 @@ class App(unittest.TestCase):
         for (_, _, w), v in zip(page.form.inputs, (src, self.root)):
             w.setText(str(v))
         page.start()
-        self.assertIn("en cours", self.win.menu.item(0).text())
+        self.assertIn("running", self.win.menu.item(0).text())
         self.win.open_tool("prep")
         page.process.waitForFinished(20000)
         self.qt.processEvents()
         self.win.open_tool("copy")
-        self.assertNotIn("en cours", self.win.menu.item(0).text())
+        self.assertNotIn("running", self.win.menu.item(0).text())
         self.assertEqual(self.win.pages["prep"].status.text(), "")
 
     def test_every_option_exists_in_its_script(self):

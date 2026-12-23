@@ -28,10 +28,10 @@ from runner import TOOLS, RunPage  # noqa: E402
 from scenes_page import ScenesPage  # noqa: E402
 
 # the order of a job. The ids are those of runner.TOOLS and of Window.build
-PLACES = [("Préparer", ["prep", "cut"]),
-          ("Grader", ["live", "notes", "clips", "scenes", "nodes"]),
-          ("Livrer", ["check", "render", "qc"]),
-          ("Archiver", ["copy", "verify", "compare"])]
+PLACES = [("Prep", ["prep", "cut"]),
+          ("Grade", ["live", "notes", "clips", "scenes", "nodes"]),
+          ("Deliver", ["check", "render", "qc"]),
+          ("Archive", ["copy", "verify", "compare"])]
 
 
 class Window(QMainWindow):
@@ -92,15 +92,15 @@ class Window(QMainWindow):
             self.add(tool["id"], tool["name"], page)
         self.add("live", "Notes", NotesPage(self.link, Notebook(self.home / "notes.json"),
                                             self.home / "thumbs"))
-        self.add("clips", "Trouver des plans", ClipsPage(self.link))
+        self.add("clips", "Find clips", ClipsPage(self.link))
         scenes = ScenesPage(self.link, self.settings, self.home / "scenes")
         scenes.running.connect(lambda on: self.mark("scenes", on))
-        self.add("scenes", "Scènes", scenes)
+        self.add("scenes", "Scenes", scenes)
         self.add("nodes", "Nodes on/off", NodesPage(self.link, self.settings,
                                                     self.home / "switched_off.json"))
-        self.add("check", "Vérification avant rendu", CheckPage(self.link, self.settings,
+        self.add("check", "Pre-render check", CheckPage(self.link, self.settings,
                                                                 self.home / "switched_off.json"))
-        self.add("render", "Rendus par marqueurs", RenderPage(self.link, self.settings))
+        self.add("render", "Renders from markers", RenderPage(self.link, self.settings))
 
     def add(self, uid: str, name: str, page: QWidget):
         self.names[uid], self.pages[uid] = name, page
@@ -126,7 +126,7 @@ class Window(QMainWindow):
         self.settings.setValue(f"last/{self.tabs.checkedId()}", uid)
 
     def label(self, uid: str) -> str:
-        return self.names[uid] + ("   en cours" if uid in self.busy else "")
+        return self.names[uid] + ("   running" if uid in self.busy else "")
 
     def mark(self, uid: str, on: bool):
         (self.busy.add if on else self.busy.discard)(uid)
@@ -135,21 +135,21 @@ class Window(QMainWindow):
 
     def closeEvent(self, e):  # noqa: N802
         busy = [i for i, p in self.pages.items() if isinstance(p, RunPage) and p.active()]
-        if busy and not ui.confirm(self, "Encore en cours : " + ", ".join(self.names[i] for i in busy)
-                                   + ". Tout arrêter ?"):
+        if busy and not ui.confirm(self, "Still running : " + ", ".join(self.names[i] for i in busy)
+                                   + ". Stop everything ?"):
             e.ignore()
             return
-        if self.link.writing() and not ui.confirm(self, "Resolve n'a pas fini la dernière action. Fermer "
-                                                "maintenant la coupe en plein milieu. Fermer quand même ?"):
+        if self.link.writing() and not ui.confirm(self, "Resolve has not finished the last action. Closing "
+                                                "now cuts it off halfway. Close anyway ?"):
             e.ignore()
             return
         scenes = self.pages["scenes"]
         if scenes.active():
-            if not ui.confirm(self, "ShotMatch travaille dans Resolve. L'arrêter et fermer ?"):
+            if not ui.confirm(self, "ShotMatch is working in Resolve. Stop it and close ?"):
                 e.ignore()
                 return
             if not scenes.shut():
-                ui.tell("ShotMatch n'a pas fini de rallumer les nodes. Attends un peu, puis referme.")
+                ui.tell("ShotMatch is still turning nodes back on. Wait a moment, then close again.")
                 e.ignore()
                 return
         for i in busy:
@@ -169,7 +169,7 @@ def main() -> int:
     lock = QLockFile(str(home / "open.lock"))        # two windows would overwrite each other's notes
     lock.setStaleLockTime(0)
     if not lock.tryLock(200):
-        ui.tell("Color Assistant est déjà ouvert.")
+        ui.tell("Color Assistant is already open.")
         return 0
     window = Window(home)
     if sys.platform == "win32":

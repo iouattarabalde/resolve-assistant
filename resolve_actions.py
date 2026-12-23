@@ -29,24 +29,24 @@ def thumb(w, project, tl, c) -> dict:
     """The picture of the clip under the playhead. Resolve only gives it on the Color page."""
     item = tl.GetCurrentVideoItem()
     if not item or item.GetUniqueId() != c["uid"]:
-        raise Refused("La tête de lecture a bougé.")
+        raise Refused("The playhead moved.")
     data = tl.GetCurrentClipThumbnailImage() or {}
     if not data.get("data"):
-        raise Refused("Pas d'image : ouvre la page Color.")
+        raise Refused("No picture : open the Color page.")
     return {k: data.get(k) for k in ("width", "height", "format", "data")}
 
 
 def add_markers(w, project, tl, c) -> dict:
     """Add markers. One marker fits per frame : a taken frame moves the note to the next free one."""
     if c["base"] != w.fps[0] or bool(c["drop"]) != w.fps[1]:
-        raise Refused("La cadence choisie n'est pas celle de la timeline.")
+        raise Refused("The chosen frame rate is not the timeline's.")
     if c["start"] != w.start:
-        raise Refused(f"La timeline commence à {w.tc(0)}. Corrige « Début de la timeline ».")
+        raise Refused(f"The timeline starts at {w.tc(0)}. Correct “Timeline start”.")
     total = length(tl)
     late = [m for m in c["markers"] if m["frame"] >= total]
     if late:
-        raise Refused(f"{len(late)} note(s) après la fin de la timeline, à partir de "
-                      f"{w.tc(late[0]['frame'])}. Rien n'a été ajouté.")
+        raise Refused(f"{len(late)} note(s) after the end of the timeline, from "
+                      f"{w.tc(late[0]['frame'])}. Nothing was added.")
     taken = {round(f) for f in tl.GetMarkers() or {}}
     added, moved, failed = 0, 0, []
     for m in c["markers"]:
@@ -162,7 +162,7 @@ def apply(w, project, tl, c) -> dict:
         for name in sorted({value for *_, value in plan if value} - set(groups)):
             groups[name] = project.AddColorGroup(name)
             if not groups[name]:
-                raise Refused(f"Resolve n'a pas créé le groupe {name}. Aucun plan n'a changé.")
+                raise Refused(f"Resolve did not create the group {name}. No clip changed.")
     undo = []
     for n, (uid, item, before, value) in enumerate(plan):
         progress(w, n, len(plan))
@@ -237,24 +237,24 @@ def set_hero(w, project, tl, c) -> dict:
     """One hero in the scene. Only markers of ours are moved."""
     item = w.items.get(c["uid"])
     if not item:
-        raise Refused("Ce plan n'est plus dans la timeline.")
+        raise Refused("This clip is no longer in the timeline.")
     others = [w.items[u] for u in c["scene"] if u in w.items and u != c["uid"]]
     by_hand = [i.GetName() for i in others if hero_of(i) == "hand"]
     if by_hand:
-        raise Refused(f"{by_hand[0]} a déjà un marqueur « Hero » posé à la main. Retire-le dans Resolve.")
+        raise Refused(f"{by_hand[0]} already has a “Hero” marker placed by hand. Remove it in Resolve.")
     if not hero_of(item):
         taken = {round(f) for f in item.GetMarkers() or {}}
         middle = round(item.GetEnd() - item.GetStart()) // 2
         at = next(f for f in range(middle, middle + len(taken) + 1) if f not in taken)
         item.AddMarker(at, "Cream", HERO, "", 1, HERO_DATA)
         if not hero_of(item):
-            raise Refused("Resolve n'a pas posé le marqueur du héros.")
+            raise Refused("Resolve did not place the hero marker.")
     for other in others:
         while other.DeleteMarkerByCustomData(HERO_DATA) is True:
             pass
     left = [i.GetName() for i in others if hero_of(i)]
     if left:
-        raise Refused(f"{left[0]} porte aussi le marqueur « Hero », sans doute parce que c'est le même média.")
+        raise Refused(f"{left[0]} carries the “Hero” marker too, probably because it is the same media.")
     return {"name": item.GetName()}
 
 
@@ -314,13 +314,13 @@ def graphs(w, project, tl, where: str, scope: str):
     if scope == "current":
         item = tl.GetCurrentVideoItem()
         if not item:
-            raise Refused("Aucun plan sous la tête de lecture.")
+            raise Refused("No clip under the playhead.")
         if where == "clip":
             yield from clip_graphs(project, item.GetUniqueId(), item)
             return
         group = item.GetColorGroup()
         if not group:
-            raise Refused("Ce plan n'est dans aucun groupe.")
+            raise Refused("This clip is in no group.")
         found = [group]
     elif where == "clip":
         for n, (uid, item) in enumerate(w.items.items()):
@@ -367,7 +367,7 @@ class Journal:
             self.data = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}
             self.mine = [tuple(x) for x in self.data.get(timeline, [])]
         except (OSError, ValueError, AttributeError, TypeError):
-            raise Refused(f"Je ne peux pas lire {self.path}. Je ne touche à aucun node.") from None
+            raise Refused(f"Cannot read {self.path}. No node was touched.") from None
 
     def save(self, entries) -> None:
         self.mine = sorted(set(entries))
@@ -380,7 +380,7 @@ class Journal:
             tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
             os.replace(tmp, self.path)
         except OSError:
-            raise Refused(f"Je ne peux pas écrire {self.path}.") from None
+            raise Refused(f"Cannot write {self.path}.") from None
         self.data = data
 
 
@@ -409,12 +409,12 @@ def switch(w, project, tl, c) -> dict:
     mine = [x for x in journal.mine if x[0] in found and x[2].casefold() == name]
     lit = [x for x in hits if found[x[0]].GetNodeEnabled(x[1]) is True]
     if not hits and not mine:
-        raise Refused(f"Aucun node « {c['label']} » ici.")
+        raise Refused(f"No “{c['label']}” node here.")
     places = len({x[0].rsplit("|", 1)[0] if x[0].startswith("clip") else x[0]
                   for x in mine or lit or hits})
     if not mine and not lit and scope == "all" and len(hits) > 1:
-        raise Refused(f"Les {len(hits)} nodes « {c['label']} » sont déjà éteints, et pas par "
-                      "Color Assistant. Je n'y touche pas.")
+        raise Refused(f"The {len(hits)} “{c['label']}” nodes are already off, and not by "
+                      "Color Assistant. They are left alone.")
     result = {"on": not (lit and not mine), "nodes": len(mine or lit or hits), "places": places,
               "failed": 0}
     if c.get("dry"):
@@ -483,9 +483,9 @@ def name_place(w, key: str, index: int, label: str) -> dict:
     if kind == "clip":
         uid, _, layer = rest.rpartition("|")
         clip = w.clips.get(uid)
-        return {**out, "where": f"{clip['name']}, couche {layer}" if clip else "Plan retiré du montage",
+        return {**out, "where": f"{clip['name']}, layer {layer}" if clip else "Clip removed from the edit",
                 "frame": clip["a"] if clip else None}
-    return {**out, "where": f"Groupe {rest}, {'Pre-Clip' if kind == 'pre' else 'Post-Clip'}"}
+    return {**out, "where": f"Group {rest}, {'Pre-Clip' if kind == 'pre' else 'Post-Clip'}"}
 
 
 def plain(value: str) -> str:
@@ -539,12 +539,12 @@ def remove_jobs(w, project, tl, c) -> dict:
 def add_jobs(w, project, tl, c) -> dict:
     """Add renders to the queue, all or none. Never starts them."""
     if any(j["frame"] + j["frames"] > length(tl) for j in c["jobs"]):
-        raise Refused("La timeline est plus courte qu'avant. Rien n'a été ajouté, actualise.")
+        raise Refused("The timeline is shorter than before. Nothing was added, refresh.")
     first = round(tl.GetStartFrame())
     if project.LoadRenderPreset(c["preset"]) is not True:
-        raise Refused(f"Resolve n'a pas chargé le préréglage {c['preset']}. Rien n'a été ajouté.")
+        raise Refused(f"Resolve did not load the preset {c['preset']}. Nothing was added.")
     if not single_clip(project):
-        raise Refused("Resolve n'est pas passé en mode « Single clip ». Rien n'a été ajouté.")
+        raise Refused("Resolve did not switch to “Single clip”. Nothing was added.")
     ids, why = [], ""
     for n, job in enumerate(c["jobs"]):
         progress(w, n, len(c["jobs"]))
@@ -552,26 +552,26 @@ def add_jobs(w, project, tl, c) -> dict:
         try:
             if project.SetRenderSettings({"SelectAllFrames": False, "MarkIn": start, "MarkOut": end,
                                           "TargetDir": c["folder"], "CustomName": job["name"]}) is not True:
-                why = "réglages refusés"
+                why = "settings refused"
                 break
             uid = project.AddRenderJob()
         except Exception as e:
             why = type(e).__name__
             break
         if not uid:
-            why = "ajout refusé"
+            why = "refused by the queue"
             break
         ids.append(uid)
         made = next((j for j in project.GetRenderJobList() or [] if j.get("JobId") == uid), {})
         if (made.get("MarkIn"), made.get("MarkOut")) != (start, end):
-            why = f"marques {made.get('MarkIn')} à {made.get('MarkOut')} au lieu de {start} à {end}"
+            why = f"marks {made.get('MarkIn')} to {made.get('MarkOut')} instead of {start} to {end}"
             break
     if why:
         gone = remove_jobs(w, project, tl, {"ids": ids})
         left = len(ids) - gone["done"]
-        raise Refused(f"« {c['jobs'][n]['name']} » : {why}. "
-                      + (f"{left} rendu(s) restent dans la file, à retirer à la main." if left
-                         else "La file est comme avant."))
+        raise Refused(f"“{c['jobs'][n]['name']}” : {why}. "
+                      + (f"{left} render(s) remain in the queue, to remove by hand." if left
+                         else "The queue is as it was."))
     return {"ids": ids}
 
 

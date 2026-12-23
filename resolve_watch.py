@@ -129,14 +129,14 @@ class Watch:
     def act(self, project, tl, c: dict) -> None:
         try:
             if c.get("timeline") != self.key[1]:
-                raise resolve_actions.Refused("La timeline a changé entre-temps. Rien n'a été fait.")
+                raise resolve_actions.Refused("The timeline changed in the meantime. Nothing was done.")
             result = resolve_actions.ACTIONS[c["do"]](self, project, tl, c)
             self.send({"reply": c["n"], "result": result})
         except resolve_actions.Refused as e:
             self.send({"reply": c["n"], "error": str(e)})
         except Exception as e:
             self.send({"reply": c["n"], "error": f"{type(e).__name__} : {e}. "
-                       "Vérifie dans Resolve ce qui a été fait."})
+                       "Check in Resolve what was done."})
         self.read_markers()
 
     def step(self, commands: list[dict]) -> None:
@@ -212,19 +212,19 @@ def main() -> int:
                 resolve = connect()
                 if resolve is None:
                     send({"state": "closed"})
-                    refuse(commands, "Resolve est fermé.")
+                    refuse(commands, "Resolve is closed.")
                     time.sleep(2)
                     continue
                 watch = Watch(resolve, send)
             watch.step(commands)
-            refuse(commands, "Resolve n'est pas prêt : pas de timeline, ou un rendu en cours.")
+            refuse(commands, "Resolve is not ready : no timeline, or a render is running.")
         except ImportError as e:
             send({"state": "no_api", "detail": str(e)})
-            refuse(commands, "L'API de Resolve est introuvable.")
+            refuse(commands, "The Resolve API was not found.")
             time.sleep(5)
         except Exception as e:       # Resolve closed or changed project between two calls
             watch = None
-            refuse(commands, "Resolve n'a pas répondu.")
+            refuse(commands, "Resolve did not answer.")
             send({"state": "error", "detail": f"{type(e).__name__}: {e}"})
             time.sleep(1)
 

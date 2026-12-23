@@ -1,4 +1,4 @@
-"""Grader > Nodes on/off : up to five switches, by node label, with keys that work inside Resolve."""
+"""Grade > Nodes on/off : up to five switches, by node label, with keys that work inside Resolve."""
 from __future__ import annotations
 
 import ctypes
@@ -15,8 +15,8 @@ import ui
 from link import Link, LivePage
 
 MAX = 5
-WHERE = {"clip": "Plan", "pre": "Pre-Clip", "post": "Post-Clip", "timeline": "Timeline"}
-SCOPES = {"current": "Plan courant", "all": "Toute la timeline"}
+WHERE = {"clip": "Clip", "pre": "Pre-Clip", "post": "Post-Clip", "timeline": "Timeline"}
+SCOPES = {"current": "Current clip", "all": "Whole timeline"}
 
 
 class Hotkeys(QAbstractNativeEventFilter):
@@ -75,10 +75,10 @@ class NodesPage(LivePage):
         self.busy = False
         self.nodes: list[dict] = []
 
-        self.keys = QCheckBox("Raccourcis actifs dans Resolve")
-        self.keys.setToolTip("Ctrl+Alt+F1 à F5, tant que Color Assistant est ouvert")
-        self.restore = QPushButton("Tout rallumer")
-        self.restore.setToolTip("Rallume ce que les bascules ont éteint dans cette timeline")
+        self.keys = QCheckBox("Shortcuts work in Resolve")
+        self.keys.setToolTip("Ctrl+Alt+F1 to F5, as long as Color Assistant is open")
+        self.restore = QPushButton("Turn all back on")
+        self.restore.setToolTip("Turns back on what the switches turned off in this timeline")
         head = QHBoxLayout()
         head.setSpacing(8)
         head.addWidget(self.keys)
@@ -89,15 +89,15 @@ class NodesPage(LivePage):
         self.grid.setContentsMargins(0, 0, 0, 0)
         self.grid.setSpacing(8)
         self.grid.setColumnStretch(0, 1)
-        self.add = QPushButton("Créer une bascule")
-        self.refresh = QPushButton("Actualiser")
+        self.add = QPushButton("Create a switch")
+        self.refresh = QPushButton("Refresh")
         line = QHBoxLayout()
         line.setSpacing(8)
         self.where = ui.caption()
         line.addWidget(self.where, 1)
         line.addWidget(self.refresh)
         line.addWidget(self.add)
-        self.list = ui.table(["Node", "Où", "État", "Outils"], [180, 110, 70])
+        self.list = ui.table(["Node", "Where", "State", "Tools"], [180, 110, 70])
 
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
@@ -152,12 +152,12 @@ class NodesPage(LivePage):
                 return
             self.nodes = result
             clip = self.link.clip
-            self.where.setText(f"Nodes qui agissent sur {clip['name']}" if clip else "Nodes de la timeline")
+            self.where.setText(f"Nodes acting on {clip['name']}" if clip else "Timeline nodes")
             self.list.clear()
             for n in result:
                 layer = f", L{n['key'].rsplit('|', 1)[1]}" if n["where"] == "clip" else ""
-                row = QTreeWidgetItem([n["label"] or f"(node {n['index']}, sans nom)",
-                                       WHERE[n["where"]] + layer, "Allumé" if n["on"] else "Éteint",
+                row = QTreeWidgetItem([n["label"] or f"(node {n['index']}, no name)",
+                                       WHERE[n["where"]] + layer, "On" if n["on"] else "Off",
                                        ", ".join(n["tools"])])
                 row.setData(0, Qt.UserRole, n)
                 row.setToolTip(3, "\n".join(n["tools"]))
@@ -176,7 +176,7 @@ class NodesPage(LivePage):
             w.deleteLater()
         for i, s in enumerate(self.switches):
             b = QPushButton(s["label"])
-            b.setToolTip(f"Éteint ou rallume les nodes « {s['label']} »")
+            b.setToolTip(f"Turns the “{s['label']}” nodes off or back on")
             b.clicked.connect(lambda _=0, i=i: self.press(i))
             scope = QComboBox()
             for k, v in SCOPES.items():
@@ -184,15 +184,15 @@ class NodesPage(LivePage):
             scope.setCurrentIndex(scope.findData(s["scope"]))
             scope.setEnabled(s["where"] != "timeline")
             scope.currentIndexChanged.connect(lambda _, i=i, w=scope: self.rescope(i, w.currentData()))
-            gone = QPushButton("Retirer")
+            gone = QPushButton("Remove")
             gone.setProperty("always", True)
-            gone.setToolTip("Retire la bascule. Ce qu'elle a éteint reste dans « Tout rallumer ».")
+            gone.setToolTip("Removes the switch. What it turned off stays in “Turn all back on”.")
             gone.clicked.connect(lambda _=0, i=i: self.drop(i))
             for c, w in enumerate((b, ui.caption(WHERE[s["where"]]), scope,
                                    ui.caption(f"Ctrl+Alt+F{i + 1}"), gone)):
                 self.grid.addWidget(w, i, c)
         if not self.switches:
-            self.grid.addWidget(ui.caption("Choisis un node dans la liste, puis « Créer une bascule »."), 0, 0)
+            self.grid.addWidget(ui.caption("Pick a node in the list, then “Create a switch”."), 0, 0)
         self.enable()
 
     def save(self):
@@ -209,7 +209,7 @@ class NodesPage(LivePage):
             return
         if any(s["label"].casefold() == n["label"].casefold() and s["where"] == n["where"]
                for s in self.switches):
-            self.say(f"« {n['label']} » a déjà sa bascule.", ui.WARN)
+            self.say(f"“{n['label']}” already has its switch.", ui.WARN)
             return
         self.switches.append({"label": n["label"], "where": n["where"], "scope": "current"})
         self.save()
@@ -240,9 +240,9 @@ class NodesPage(LivePage):
             if error:
                 self.say(error, ui.BAD)
                 return
-            text = f"« {s['label']} » {'rallumé' if r['on'] else 'éteint'} : {r['nodes']} node(s)"
+            text = f"“{s['label']}” turned {'back on' if r['on'] else 'off'} : {r['nodes']} node(s)"
             if r["failed"]:
-                text += f", {r['failed']} introuvable(s) ou refusé(s). Voir « Vérification avant rendu »"
+                text += f", {r['failed']} not found or refused. See “Pre-render check”"
             self.say(text, ui.BAD if r["failed"] else ui.GREY if r["on"] else ui.WARN)
             if self.isVisible():
                 self.load()
@@ -253,12 +253,12 @@ class NodesPage(LivePage):
                 return
             self.window().raise_()                   # the key may have been pressed inside Resolve
             self.window().activateWindow()
-            if not ui.confirm(self, f"{'Rallumer' if r['on'] else 'Éteindre'} {r['nodes']} node(s) "
-                                    f"« {s['label']} » à {r['places']} endroit(s) ?\n\nJe ne le "
-                                    "redemanderai pas pour cette timeline."):
+            if not ui.confirm(self, f"Turn {'back on' if r['on'] else 'off'} {r['nodes']} "
+                                    f"“{s['label']}” node(s) in {r['places']} place(s) ?\n\nThis is asked "
+                                    "only once for this timeline."):
                 self.busy = False
                 self.enable()
-                self.say("Rien n'a changé.")
+                self.say("Nothing changed.")
                 return
             self.agreed.add(mark)
             self.link.ask("switch", done, **args)
@@ -271,9 +271,9 @@ class NodesPage(LivePage):
     def light_all(self):
         def done(r, error):
             if error or r["failed"]:
-                self.say(error or f"{r['done']} rallumé(s), {r['failed']} refusé(s).", ui.BAD)
+                self.say(error or f"{r['done']} turned back on, {r['failed']} refused.", ui.BAD)
             else:
-                self.say(f"{r['done']} node(s) rallumé(s)." if r["done"] else "Rien à rallumer.")
+                self.say(f"{r['done']} node(s) turned back on." if r["done"] else "Nothing to turn back on.")
             self.load()
         self.link.ask("pending", done, restore=True, journal=str(self.journal))
 
@@ -282,7 +282,7 @@ class NodesPage(LivePage):
         if not on:
             self.hotkeys.drop()
         elif refused := self.hotkeys.take(len(self.switches)):
-            self.say("Déjà pris par un autre programme : "
+            self.say("Already taken by another program : "
                      + ", ".join(f"Ctrl+Alt+F{i + 1}" for i in refused), ui.WARN)
         self.link.hold("keys", on)
 

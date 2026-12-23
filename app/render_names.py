@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import re
 
-TOKENS = {"{num}": "Numéro", "{nom}": "Nom du marqueur", "{note}": "Note", "{tc}": "Timecode",
-          "{duree}": "Durée en frames", "{timeline}": "Timeline"}
-IN_QUEUE = "déjà dans la file"
+TOKENS = {"{num}": "Number", "{name}": "Marker name", "{note}": "Note", "{tc}": "Timecode",
+          "{frames}": "Length in frames", "{timeline}": "Timeline"}
+IN_QUEUE = "already queued"
 RESERVED = {"con", "prn", "aux", "nul", *(f"{p}{n}" for p in ("com", "lpt") for n in range(1, 10))}
 
 
@@ -40,21 +40,21 @@ def plan(markers: list[dict], length: int, options: dict, taken: set[str],
         frames = {"marker": m["duration"], "note": note_frames(m["note"]),
                   "fixed": options["frames"]}[options["length"]]
         if frames is None:
-            frames, stop = 0, "la note n'est pas un nombre de frames"
+            frames, stop = 0, "the note is not a number of frames"
         elif frames == 1 and options["length"] == "marker":
-            warn = "une seule frame : le marqueur n'a pas de durée"
+            warn = "a single frame : the marker has no duration"
         if m["frame"] >= length:
-            frames, stop = 0, "après la fin de la timeline"
+            frames, stop = 0, "after the end of the timeline"
         elif m["frame"] + frames > length:
-            frames, warn = length - m["frame"], "coupé à la fin de la timeline"
+            frames, warn = length - m["frame"], "cut at the end of the timeline"
         parts = {"{num}": str(options["start"] + n * options["step"]).zfill(options["pad"]),
-                 "{nom}": m["name"], "{note}": m["note"], "{tc}": re.sub("[:;]", "-", m["tc"]),
-                 "{duree}": str(frames), "{timeline}": options["timeline"]}
+                 "{name}": m["name"], "{nom}": m["name"], "{note}": m["note"], "{tc}": re.sub("[:;]", "-", m["tc"]),
+                 "{frames}": str(frames), "{duree}": str(frames), "{timeline}": options["timeline"]}
         name = clean(re.sub(r"\{\w+\}", lambda t: parts.get(t[0], t[0]), options["name"]))
         if not name or name.casefold() in RESERVED:
-            stop = "nom vide ou interdit par Windows"
+            stop = "empty name, or one Windows refuses"
         elif len(name) > 180:
-            stop = "nom trop long"
+            stop = "name too long"
         out.append({"frame": m["frame"], "tc": m["tc"], "frames": frames, "name": name,
                     "stop": stop, "warn": warn})
     seen: dict[str, int] = {}
@@ -62,9 +62,9 @@ def plan(markers: list[dict], length: int, options: dict, taken: set[str],
         seen[x["name"].casefold()] = seen.get(x["name"].casefold(), 0) + 1
     for x in out:
         if not x["stop"] and seen[x["name"].casefold()] > 1:
-            x["stop"] = "nom en double"
+            x["stop"] = "duplicate name"
         elif not x["stop"] and x["name"].casefold() in taken:
-            x["stop"] = "existe déjà dans le dossier"
+            x["stop"] = "already exists in the folder"
         elif not x["stop"] and x["name"].casefold() in queued:
             x["stop"] = IN_QUEUE
     return out

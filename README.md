@@ -142,8 +142,8 @@ python -m unittest tests.test_notes_markers -v
 
 ## Color Assistant, the window
 
-`app/Color Assistant.pyw` is one window with four tabs, in the order of a job : *Préparer*, *Grader*,
-*Livrer*, *Archiver*. Needs `pip install PySide6`.
+`app/Color Assistant.pyw` is one window with four tabs, in the order of a job : *Prep*, *Grade*,
+*Deliver*, *Archive*. Needs `pip install PySide6`.
 
 On Windows, `powershell -ExecutionPolicy Bypass -File app\install.ps1` adds it to the Start menu, from
 where it can be pinned to the taskbar. It still runs from this folder, so an update needs no new
@@ -158,6 +158,9 @@ Anything that changes Resolve starts with your click, is refused if the timeline
 meantime, and counts as done only when Resolve answers `True`. The live pages were tested against
 a fake Resolve (`tests/fake_resolve`), not yet on a real project.
 
+Every text of the window is in English ; `tests/test_app.py` fails on a French one. Client notes are
+still read in French and English.
+
 To add a tool, write a page in its own file and add it to `PLACES` in `app/app.py`.
 
 ### Notes
@@ -166,50 +169,50 @@ The timeline's markers and your own notes in one list to tick off, with the clip
 and every other place it is used. A click moves the playhead ; nothing else changes in Resolve.
 
 - A note belongs to a media and a source frame, so it follows its shot when the cut changes.
-  *Plus > Reprendre les notes de…* brings the notes of another timeline of the project.
+  *More > Bring notes from…* brings the notes of another timeline of the project.
 - Thumbnails are taken on the Color page, when the playhead rests on a noted shot.
-- Ctrl+Z undoes ticks and edits. *Plus > Exporter en PDF…* prints the list.
+- Ctrl+Z undoes ticks and edits. *More > Export as PDF…* prints the list.
 - Your notes are saved as text. The client's markers are not : only a hash of each tick is kept.
 
-*Notes en marqueurs* can also put pasted notes straight into the open timeline, and take back
+*Notes to markers* can also put pasted notes straight into the open timeline, and take back
 that batch.
 
-### Trouver des plans
+### Find clips
 
 Filters the clips of the timeline by name, reel, codec, resolution, frame rate, bit depth, camera,
 color, flag, group, state and zone, all combined. A click moves the playhead. The clips found, or
 the ones selected, can take a color, a flag or a group, be enabled or disabled, or be sorted into
 colors or groups by one of those values. A clip that already has a group keeps it unless asked,
-because a group brings its Pre-Clip and Post-Clip. *Annuler* puts back what was there, except on
+because a group brings its Pre-Clip and Post-Clip. *Undo* puts back what was there, except on
 clips changed since.
 
-### Scènes
+### Scenes
 
 Groups the clips into scenes, one flag color each, and matches a scene to its hero with
 `shot_match.py`. Nothing of the solver is copied : `scene_match.py` calls it in its own process.
 
-1. Select pictures, choose a scene, « Ranger ». The flag replaces the one the clip had. « Proposer
-   un découpage » runs Scene Map and asks before setting any flag. A flag can follow the media to
+1. Select pictures, choose a scene, “Move”. The flag replaces the one the clip had. “Suggest
+   scenes” runs Scene Map and asks before setting any flag. A flag can follow the media to
    its other uses ; the page says so when that happens.
-2. « Héros » puts a clip marker named Hero, the one First Pass reads. « Proposer un héros » asks
+2. “Hero” puts a clip marker named Hero, the one First Pass reads. “Suggest a hero” asks
    ShotMatch for one. Grade the hero's `Linear` node.
-3. « Matcher la scène » shows the hero's face and each shot's, before and after, all at one size ;
-   « Images entières » shows the frames. The faces lead (`face_match.py`) : the level of the main
+3. “Match scene” shows the hero's face and each shot's, before and after, all at one size ;
+   “Full frames” shows the frames. The faces lead (`face_match.py`) : the level of the main
    face goes to the hero's, its hue part of the way, and all shots of one source file get one
    value, unless face and set both say the light changed. A shot without a usable face is matched
-   on the set, and says so. « Décor » matches everything on the set. It writes nothing : nodes go off for the
+   on the set, and says so. “Set” matches everything on the set. It writes nothing : nodes go off for the
    capture and come back, also when stopped. The first run of a session says so before Resolve
    changes page. Shots to look at first come first (unsteady
    measure, or more than 1.5 stop from the hero) : a help, not a proof.
-4. « Écrire » replaces the Gain of the `Linear` node of the ticked shots, in the version they are
+4. “Write” replaces the Gain of the `Linear` node of the ticked shots, in the version they are
    on. A trial goes first into a temporary copy of one grade, because `SetCDL` writes into the layer
-   on screen and Resolve cannot say which one that is. Then each shot has a copy, « Avant ShotMatch »,
+   on screen and Resolve cannot say which one that is. Then each shot has a copy, “Before ShotMatch”,
    until its image is checked : the copy is deleted, or takes its place back if the image does not
    follow. Clips on a remote version, and nodes that hold more than a Gain, are left alone.
-5. « Remettre comme avant » writes back the Gain each node had, measured before the match, with the
+5. “Restore previous” writes back the Gain each node had, measured before the match, with the
    same checks. A shot graded since is left as it is.
 
-Tick « Images neuves » after changing layers 1 or 2 : frames are kept 48 h (see `shot_match.py`).
+Tick “New frames” after changing layers 1 or 2 : frames are kept 48 h (see `shot_match.py`).
 Previews and the list of what was written live in `~/.color-assistant/scenes`.
 Writing in the current version is only tested with a fake Resolve so far. Try it on a copy of a
 project first.
@@ -218,20 +221,20 @@ project first.
 
 Up to five switches, by node label, for the current clip or the whole timeline. Only what a switch
 turned off comes back on : a node you had off yourself stays off. The list is written to
-`~/.color-assistant/switched_off.json` before the first node goes dark, so *Tout rallumer* works
+`~/.color-assistant/switched_off.json` before the first node goes dark, so *Turn all back on* works
 even after a crash. The keys Ctrl+Alt+F1 to F5 work inside Resolve while the window is open.
 Needs Resolve 21.2, the first version that can read whether a node is on.
 
 A node is remembered in the version that was active. Load another version while it is off, and the
 first one stays off.
 
-### Vérification avant rendu
+### Pre-render check
 
 Reads every node of the timeline, the groups and the clips. Reports the ones that are on and carry
 a name you watch for (by default *Checker* and *Face-Off*, in the label, the OFX or the LUT), and
 the ones a switch left off. Reading nothing is reported as not checked, never as a pass.
 
-### Rendus par marqueurs
+### Renders from markers
 
 One render per marker, chosen by color, text, skip and limit. Names are built from a pattern
 (number, marker name, note, timecode, length, timeline), and all shown before anything is added. A
@@ -251,7 +254,7 @@ R/G/B only, in the node labelled `Linear` at the head of layer 3.
 
 ### In MagicScript (retired)
 
-ShotMatch is now used from Color Assistant, « Scènes ». This wrapper still builds, but is no longer
+ShotMatch is now used from Color Assistant, “Scenes”. This wrapper still builds, but is no longer
 installed.
 
 One script, **ShotMatch** (Colour), with a Mode box: Scene Map, First Pass Preview, First Pass

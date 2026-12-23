@@ -28,7 +28,7 @@ import warnings
 from pathlib import Path
 
 PLAN, WRITTEN = "plan.json", "written.json"
-SPARE = "Avant ShotMatch"      # a copy of the grade, there only while a shot is written and checked
+SPARE = "Before ShotMatch"      # a copy of the grade, there only while a shot is written and checked
 GAP = 0.05                    # stops between the image and what was asked : same limit as shot_match
 SAME = 0.002                  # mean code value between two renders of one grade : 0.03 stop
 TELLS = 0.15                  # the node already gives nearly this image : a write would prove nothing
@@ -54,7 +54,7 @@ def send(message: dict) -> None:
 class Steps:
     """Stands in for shot_match.Progress. Its step() falls between two clips, nodes restored."""
 
-    names = {"Capture": "Images", "Solve": "Calcul", "Grabbing each clip": "Images"}
+    names = {"Capture": "Frames", "Solve": "Solving", "Grabbing each clip": "Frames"}
 
     def __init__(self, label: str, total: int):
         self.label, self.total = self.names.get(label, label), total
@@ -62,7 +62,7 @@ class Steps:
     def step(self, done: int) -> None:
         send({"progress": [self.label, done, self.total]})
         if stop.is_set():
-            raise Refused("Arrêté. Rien n'a été écrit.")
+            raise Refused("Stopped. Nothing was written.")
 
 
 def wait_for_stop() -> None:
@@ -102,24 +102,24 @@ def load(path: Path, empty):
 
 def doubts(row: dict) -> list[str]:
     if row["gain"] is None:
-        return ["aucune surface commune avec le héros"]
+        return ["no surface in common with the hero"]
     out = []
     if row.get("by") == "face":
         if row.get("moved"):
-            out.append("la lumière change dans ce clip")
+            out.append("the light changes in this clip")
         if row.get("odd"):
-            out.append("visage tourné ou caché")
+            out.append("face turned or hidden")
         if row.get("uneven"):
-            out.append("plusieurs visages, pas la même lumière")
+            out.append("several faces, not in the same light")
         if abs(row["far"]) > FAR:
-            out.append(f"loin du héros ({row['far']:+.1f} stop)")
+            out.append(f"far from the hero ({row['far']:+.1f} stop)")
         return out
     if row.get("by") == "set":
-        out.append("pas de visage, matché sur le décor")
+        out.append("no face, matched on the set")
     if row["spread"] > UNSTEADY:
-        out.append("mesure instable")
+        out.append("unsteady measure")
     if abs(row["surfaces"]) > FAR:
-        out.append(f"loin du héros ({row['surfaces']:+.1f} stop)")
+        out.append(f"far from the hero ({row['surfaces']:+.1f} stop)")
     return out
 
 
@@ -132,7 +132,7 @@ class Scene:
     def same_timeline(self) -> None:
         tl = self.project.GetCurrentTimeline()
         if not tl or tl.GetUniqueId() != self.args.timeline:
-            raise Refused("La timeline a changé dans Resolve. Je m'arrête là.")
+            raise Refused("The timeline changed in Resolve. Stopping here.")
 
     # ── reading ──
     def capture(self, stills: Path, ask_hero: bool = False):
@@ -141,8 +141,8 @@ class Scene:
         _, self.project, self.timeline, self.fps, marked, clips, scene, order = sm.open_first_pass()
         self.same_timeline()
         if len(clips) < 2:
-            raise Refused("Il faut au moins deux plans avec un node « Linear » au layer "
-                          f"{sm.LINEAR_LAYER} dans cette scène.")
+            raise Refused("At least two shots need a “Linear” node on layer "
+                          f"{sm.LINEAR_LAYER} in this scene.")
         stills.mkdir(parents=True, exist_ok=True)
         report: list = []
         got = sm.capture_first_pass(self.project, self.timeline, self.fps, clips, scene, order,
@@ -151,10 +151,10 @@ class Scene:
         for line in report:
             send({"log": line})
             if "BACK ON" in line:
-                raise Refused("Un node n'a pas pu être rallumé dans Resolve :" + line)
+                raise Refused("A node could not be turned back on in Resolve :" + line)
         hero = next((name for name, _, is_hero in got[0] if is_hero), None)
         if not hero:
-            raise Refused("Resolve n'a pas donné l'image du héros.")
+            raise Refused("Resolve did not give the hero's image.")
         return (*got, hero, bool(marked))
 
     def hero(self) -> dict:
@@ -209,7 +209,7 @@ class Scene:
         finder = sm.SkinFinder()
         try:
             if finder.segmenter is None:
-                raise Refused(f"Je ne peux pas chercher les visages : {finder.reason}. Choisis « Décor ».")
+                raise Refused(f"Cannot look for faces : {finder.reason}. Choose “Set”.")
             power, lift = sm.node_parts(node)
             seen = {hero: face_match.read(sm, finder, paths[hero],
                                           lambda px: sm.np.maximum(px ** (1 / power) - lift, 1e-6))}
@@ -219,9 +219,9 @@ class Scene:
                 if r["clip"] != hero:
                     seen[r["clip"]] = face_match.read(sm, finder, paths[r["clip"]])
                     r["by"] = "set"
-                send({"progress": ["Visages", n, len(rows)]})
+                send({"progress": ["Faces", n, len(rows)]})
                 if stop.is_set():
-                    raise Refused("Arrêté. Rien n'a été écrit.")
+                    raise Refused("Stopped. Nothing was written.")
         finally:
             finder.close()
         recording = {}
@@ -253,9 +253,9 @@ class Scene:
         sm = self.sm
         plan = load(self.folder / PLAN, None)
         if not plan:
-            raise Refused("Pas d'aperçu pour cette scène.")
+            raise Refused("No preview for this scene.")
         if (plan["layer"], plan["label"]) != (sm.LINEAR_LAYER, sm.LINEAR_LABEL):
-            raise Refused("L'aperçu visait un autre node. Refais-le.")
+            raise Refused("The preview was for another node. Redo it.")
         _, self.project, self.timeline, self.fps = sm.open_timeline()
         self.same_timeline()
         return plan, {c.GetUniqueId(): c for c in sm.timeline_clips(self.timeline)}
@@ -270,7 +270,7 @@ class Scene:
         item = items.get(plan["hero"])
         node = sm.linear_node(item) if item else None
         if node is None or self.flag(item) != plan["scene"]:
-            return "Le héros n'est plus dans la scène."
+            return "The hero is no longer in the scene."
         if not plan["node"]:
             return ""
         work = self.folder / "check"
@@ -284,13 +284,13 @@ class Scene:
         finally:
             shutil.rmtree(work, ignore_errors=True)
         if now is None:
-            raise Refused("Je n'ai pas pu relire le héros. " + "; ".join(problems))
+            raise Refused("Could not read the hero again. " + "; ".join(problems))
         was = plan["node"]
         if (np.abs(np.log2(np.array(now["gain"]) / np.array(was["gain"]))).max() > sm.PLAN_HERO_DRIFT
                 or np.abs(np.array(now["power"]) - np.array(was["power"])).max() > 0.02
                 or np.abs(sm.node_lift(now.get("offset")) - sm.node_lift(was.get("offset"))).max()
                 > sm.OFFSET_USED * sm.OFFSET_STEP):
-            return "Le héros a été regradé depuis l'aperçu."
+            return "The hero was regraded since the preview."
         return ""
 
     def check(self) -> dict:
@@ -316,37 +316,37 @@ class Scene:
         """A copy of the current grade, beside it. The clip ends on the version it was on."""
         now = item.GetCurrentVersion() or {}
         if now.get("versionType") != 0:
-            raise Refused("version distante, partagée avec d'autres plans")
+            raise Refused("remote version, shared with other shots")
         taken = set(item.GetVersionNameList(0) or [])
         name = next(n for n in (SPARE if k == 1 else f"{SPARE} {k}" for k in range(1, 1000)) if n not in taken)
         shape = self.shape(item)
         if item.AddVersion(name, 0) is not True:
-            raise Refused("Resolve a refusé la copie de sécurité")
+            raise Refused("Resolve refused the safety copy")
         if not self.on_version(item, name):
             item.LoadVersionByName(name, 0)
         good = self.on_version(item, name) and self.shape(item) == shape
         self.home(item, now["versionName"])
         if not good:
             item.DeleteVersionByName(name, 0)
-            raise Refused("la copie de sécurité n'est pas une copie du grade")
+            raise Refused("the safety copy is not a copy of the grade")
         return name
 
     def home(self, item, name: str) -> None:
         if not self.on_version(item, name):
             item.LoadVersionByName(name, 0)
         if not self.on_version(item, name):
-            raise Lost(f"{item.GetName()} n'est plus sur la version « {name} ». Recharge-la dans Resolve.")
+            raise Lost(f"{item.GetName()} is no longer on version “{name}”. Load it again in Resolve.")
 
     def swap(self, item, name: str, spare: str) -> None:
         """The copy takes the place, and the name, of the version that was written."""
         item.LoadVersionByName(spare, 0)
         if not self.on_version(item, spare):
-            raise Lost(f"{item.GetName()} : le grade d'avant est dans la version « {spare} ». Recharge-la dans Resolve.")
+            raise Lost(f"{item.GetName()} : the previous grade is in version “{spare}”. Load it in Resolve.")
         item.DeleteVersionByName(name, 0)
         item.RenameVersionByName(spare, name, 0)
         if not self.on_version(item, name):
-            raise Lost(f"{item.GetName()} : le grade d'avant est dans la version « {spare} », que Resolve "
-                       "n'a pas voulu renommer.")
+            raise Lost(f"{item.GetName()} : the previous grade is in version “{spare}”, which Resolve "
+                       "would not rename.")
 
     def write(self, item, node: int, row: dict, hero_node) -> bool:
         return bool(self.sm.write_gains([row], {row["clip"]: (item, node)}, self.folder / "log", hero_node))
@@ -393,9 +393,9 @@ class Scene:
         off = off or self.frame(item, work / "off.tif", None)
         m = sm.measure_node(sm.load_still(off), sm.load_still(on)) if on and off else None
         if m is None:
-            raise Refused("son node « Linear » n'a pas pu être lu")
+            raise Refused("its “Linear” node could not be read")
         if m["offset_used"] or max(abs(p - 1) for p in m["power"]) > 0.02 or m["misfit_stops"] > 0.1:
-            raise Refused("son node « Linear » contient autre chose qu'un Gain, je ne saurais pas le remettre")
+            raise Refused("its “Linear” node holds more than a Gain, which could not be put back")
         return [1.0 if abs(g - 1) < 0.003 else g for g in m["gain"]]
 
     def frame(self, item, path: Path, keep: int | None) -> Path | None:
@@ -403,7 +403,7 @@ class Scene:
         problems = self.sm.export_ungraded_still(self.project, self.timeline, item, self.fps, path, keep,
                                                  size=self.sm.CAPTURE_SIZE)
         if lost := [p for p in problems if "BACK ON" in p]:
-            raise Lost("Un node n'a pas pu être rallumé dans Resolve : " + lost[0])
+            raise Lost("A node could not be turned back on in Resolve : " + lost[0])
         return path if path.exists() else None
 
     def rehearse(self, item, node: int, row: dict, hero_node) -> None:
@@ -423,14 +423,14 @@ class Scene:
                 self.home(item, copy)
             now = self.whole(item, work / "now.tif")
             if was is None or now is None or was.shape != now.shape or np.abs(was - now).mean() > SAME:
-                raise Refused("La copie de sécurité ne donne pas la même image que ton grade. Rien n'a changé.")
+                raise Refused("The safety copy does not give the same image as your grade. Nothing changed.")
             # a node that already gives this image would pass even with the write in the wrong layer
             for gain in ([] if telling else [[g * 1.5 for g in row["gain"]]]) + [row["gain"]]:
                 with sm.write_on_color_page():
                     ok = self.write(item, node, {**row, "gain": gain}, hero_node)
                 if not ok or self.gap(item, node, gain, hero_node) > GAP:
-                    raise Refused(f"L'essai n'est pas arrivé dans le bon node. Affiche le layer {sm.LINEAR_LAYER} "
-                                  "dans l'éditeur de nodes, puis recommence. Aucun grade n'a changé.")
+                    raise Refused(f"The trial did not land in the right node. Show layer {sm.LINEAR_LAYER} "
+                                  "in the node editor, then try again. No grade changed.")
         finally:
             with sm.write_on_color_page():
                 self.home(item, version)
@@ -441,7 +441,7 @@ class Scene:
         ids = json.loads(Path(self.args.ids).read_text(encoding="utf-8"))
         plan, items = self.reopen()
         if moved := self.hero_moved(plan, items):
-            raise Refused(moved + " Refais l'aperçu. Rien n'a été écrit.")
+            raise Refused(moved + " Redo the preview. Nothing was written.")
         self.journal()
         self.batch = {"scene": plan["scene"], "plan": plan["made"], "items": [],
                       "made": datetime.datetime.now().isoformat(timespec="seconds")}
@@ -450,15 +450,15 @@ class Scene:
         cache = sm.FrameCache(self.project, self.timeline)
         try:
             for n, row in enumerate(rows, 1):
-                send({"progress": ["Lecture", n, len(rows)]})
+                send({"progress": ["Reading", n, len(rows)]})
                 if stop.is_set():
-                    raise Refused("Arrêté. Rien n'a été écrit.")
+                    raise Refused("Stopped. Nothing was written.")
                 item = items.get(row["uid"])
                 node = sm.linear_node(item) if item else None
                 if node is None or self.flag(item) != plan["scene"]:
-                    left.append([row["name"], "n'est plus dans la scène"])
+                    left.append([row["name"], "is no longer in the scene"])
                 elif (item.GetCurrentVersion() or {}).get("versionType") != 0:
-                    left.append([row["name"], "version distante, partagée avec d'autres plans"])
+                    left.append([row["name"], "remote version, shared with other shots"])
                 else:
                     try:
                         was = self.held(item, node, cache.get(item))
@@ -471,7 +471,7 @@ class Scene:
         finally:
             cache.save()
         if not jobs:
-            raise Refused("Aucun plan à écrire. " + "; ".join(f"{n} : {why}" for n, why in left[:3]))
+            raise Refused("No shot to write. " + "; ".join(f"{n} : {why}" for n, why in left[:3]))
         self.batches.append(self.batch)
 
         def begin(entry):
@@ -494,31 +494,31 @@ class Scene:
         self.journal()
         self.batch = next((b for b in reversed(self.batches) if b["scene"] == self.args.scene), None)
         if not self.batch:
-            raise Refused("Rien à remettre dans cette scène.")
+            raise Refused("Nothing to restore in this scene.")
         jobs, left, back = [], [], 0
         entries = list(self.batch["items"])
         for n, e in enumerate(entries, 1):
-            send({"progress": ["Lecture", n, len(entries)]})
+            send({"progress": ["Reading", n, len(entries)]})
             if stop.is_set():
-                raise Refused("Arrêté.")
+                raise Refused("Stopped.")
             item = items.get(e["uid"])
             node = sm.linear_node(item) if item else None
             if node is None:
-                left.append(["Un plan" if not item else item.GetName(), "n'est plus là, ou son node « Linear » non plus"])
+                left.append(["A shot" if not item else item.GetName(), "is gone, or its “Linear” node is"])
             elif not self.on_version(item, e["version"]):
-                left.append([item.GetName(), "est sur une autre version"])
+                left.append([item.GetName(), "is on another version"])
             elif e.get("spare") in (item.GetVersionNameList(0) or []):       # a run that was cut short
                 with sm.write_on_color_page():
                     self.swap(item, e["version"], e["spare"])
                 del e["spare"]
                 if e.pop("undoing", None):
-                    left.append([item.GetName(), "avait été coupé en route, recommence"])
+                    left.append([item.GetName(), "had been cut off halfway, try again"])
                 else:
                     self.batch["items"].remove(e)
                     back += 1
                 self.keep()
             elif self.gap(item, node, e["now"], e["node"]) > GAP:
-                left.append([item.GetName(), "a été regradé depuis"])
+                left.append([item.GetName(), "was regraded since"])
             else:
                 jobs.append((item, node, {"clip": item.GetName(), "name": item.GetName(), "gain": e["was"],
                                           "note": ""}, e))
@@ -541,7 +541,7 @@ class Scene:
     def write_all(self, jobs: list, left: list, hero_node, begin, good, bad) -> tuple[str, int]:
         """jobs : (item, node, row, entry). Each grade has a copy beside it until its image is checked."""
         sm = self.sm
-        send({"progress": ["Essai", 0, 1]})
+        send({"progress": ["Trial", 0, 1]})
         try:
             self.rehearse(*jobs[0][:3], hero_node)
             return self.write_checked(jobs, left, hero_node, begin, good, bad)
@@ -554,9 +554,9 @@ class Scene:
         done, halted = [], ""
         with sm.write_on_color_page():
             for n, (item, node, row, entry) in enumerate(jobs, 1):
-                send({"progress": ["Écriture", n, len(jobs)]})
+                send({"progress": ["Writing", n, len(jobs)]})
                 if stop.is_set():
-                    halted = "Arrêté en cours de route."
+                    halted = "Stopped along the way."
                     break
                 self.same_timeline()
                 try:
@@ -572,13 +572,13 @@ class Scene:
                     self.swap(item, entry["version"], entry["spare"])
                     del entry["spare"]
                     bad(entry)
-                    left.append([row["name"], "Resolve a refusé la valeur"])
+                    left.append([row["name"], "Resolve refused the value"])
         wrong = []
         cache = sm.FrameCache(self.project, self.timeline)
         try:
             for n, job in enumerate(done, 1):        # even when stopped : written, so checked
                 item, node, row, entry = job
-                send({"progress": ["Contrôle", n, len(done)]})
+                send({"progress": ["Checking", n, len(done)]})
                 if (self.gap(item, node, row["gain"], hero_node, cache.get(item)) > GAP
                         and self.gap(item, node, row["gain"], hero_node) > GAP):
                     wrong.append(job)
@@ -591,11 +591,11 @@ class Scene:
                     self.swap(item, entry["version"], entry["spare"])
                     del entry["spare"]
                     bad(entry)
-                    left.append([row["name"], "l'image ne suivait pas, remis comme avant"])
+                    left.append([row["name"], "the image did not follow, put back"])
                     continue
                 name = entry.pop("spare")
                 if item.DeleteVersionByName(name, 0) is not True:
-                    send({"log": f"{item.GetName()} garde la version « {name} »"})
+                    send({"log": f"{item.GetName()} keeps version “{name}”"})
                 good(entry)
         return halted, len(done) - len(wrong)
 
@@ -611,7 +611,7 @@ class Scene:
         sm.run_scene_map(confirmed=False)
         folder = max(set(sm.OUT_ROOT.glob("scene_map_*")) - before, default=None)
         if not folder:
-            raise Refused("ShotMatch n'a pas proposé de découpage.")
+            raise Refused("ShotMatch did not suggest any scenes.")
         flags: dict = {}
         tracks: dict = {}
         for c in json.loads((folder / "scene_map.json").read_text())["clips"]:
@@ -645,13 +645,13 @@ def main() -> int:
         import shot_match as sm
         from resolve_watch import connect
     except ImportError as e:
-        send({"error": f"Il manque un module Python : {e.name}. ShotMatch a besoin de numpy, tifffile, "
-                       "pillow et mediapipe."})
+        send({"error": f"A Python module is missing : {e.name}. ShotMatch needs numpy, tifffile, "
+                       "pillow and mediapipe."})
         return 2
     try:
         resolve = connect()
         if not resolve:
-            raise Refused("Resolve est fermé.")
+            raise Refused("Resolve is closed.")
         sm.get_resolve = lambda: resolve
         sm.Progress = Steps
         sm.say = lambda text: send({"log": str(text)})
@@ -671,7 +671,7 @@ def main() -> int:
     except (Refused, Lost, sm.Stop) as e:
         send({"error": str(e)})
     except Exception as e:
-        send({"error": f"{type(e).__name__} : {e}. Vérifie dans Resolve ce qui a été fait."})
+        send({"error": f"{type(e).__name__} : {e}. Check in Resolve what was done."})
     finally:
         shutil.rmtree(Path(args.folder) / "stills", ignore_errors=True)
         shutil.rmtree(Path(args.folder + ".new"), ignore_errors=True)

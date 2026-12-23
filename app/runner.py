@@ -33,45 +33,45 @@ def edl(label, flag="", need=True):
 HANDLES = {"kind": "int", "label": "Handles", "flag": "--handles", "value": 24}
 
 TOOLS = [
-    {"id": "prep", "name": "Prép d'une livraison", "script": "prep_report.py", "args": [],
-     "help": "Ce que le client a livré, comparé au montage. Rien n'est modifié.",
-     "fields": [folder("Livraison"), edl("EDL du montage", "--edl", False), HANDLES],
-     "status": ("Rien de bloquant", "Il manque quelque chose")},
-    {"id": "qc", "name": "QC des rendus", "script": "qc_check.py", "args": [],
-     "help": "Les rendus comparés aux sources, avant de livrer. Rien n'est modifié.",
-     "fields": [folder("Rendus"), folder("Sources", "--sources", False),
-                edl("EDL du montage", "--edl", False),
+    {"id": "prep", "name": "Check a delivery", "script": "prep_report.py", "args": [],
+     "help": "What the client delivered, compared with the edit. Nothing is changed.",
+     "fields": [folder("Delivery"), edl("EDL of the edit", "--edl", False), HANDLES],
+     "status": ("Nothing blocking", "Something is missing")},
+    {"id": "qc", "name": "QC renders", "script": "qc_check.py", "args": [],
+     "help": "The renders compared with the sources, before delivery. Nothing is changed.",
+     "fields": [folder("Renders"), folder("Sources", "--sources", False),
+                edl("EDL of the edit", "--edl", False),
                 {"kind": "choice", "label": "Codec", "flag": "--codec", "values": CODECS}, HANDLES,
-                {"kind": "bool", "label": "L'audio est exigé", "flag": "--audio"}],
-     "status": ("Aucun échec", "Ne pas livrer : au moins un échec")},
-    {"id": "cut", "name": "Comparer deux montages", "script": "cut_compare.py", "args": [],
-     "help": "Ce qu'un nouveau montage change pour la colo, avec des marqueurs pour Resolve.",
-     "fields": [edl("Ancien EDL"), edl("Nouvel EDL"),
-                {"kind": "choice", "label": "Cadence", "flag": "--fps", "values": FPS, "need": True},
+                {"kind": "bool", "label": "Audio is required", "flag": "--audio"}],
+     "status": ("No failures", "Do not deliver : at least one failure")},
+    {"id": "cut", "name": "Compare two edits", "script": "cut_compare.py", "args": [],
+     "help": "What a new edit changes for the grade, with markers for Resolve.",
+     "fields": [edl("Old EDL"), edl("New EDL"),
+                {"kind": "choice", "label": "Frame rate", "flag": "--fps", "values": FPS, "need": True},
                 HANDLES],
-     "status": ("Rien à refaire", "Il y a des plans à refaire"), "color": WARN},
-    {"id": "notes", "name": "Notes en marqueurs", "script": "notes_markers.py", "args": [],
-     "help": "Colle les notes du client. Chaque timecode devient un marqueur à importer dans Resolve.",
+     "status": ("Nothing to redo", "Some shots need work"), "color": WARN},
+    {"id": "notes", "name": "Notes to markers", "script": "notes_markers.py", "args": [],
+     "help": "Paste the client's notes. Each timecode becomes a marker to import in Resolve.",
      "fields": [{"kind": "notes", "label": "Notes", "flag": ""},
-                {"kind": "line", "label": "Nom du fichier", "flag": "--name", "value": ""},
-                {"kind": "choice", "label": "Cadence", "flag": "--fps", "need": True,
+                {"kind": "line", "label": "File name", "flag": "--name", "value": ""},
+                {"kind": "choice", "label": "Frame rate", "flag": "--fps", "need": True,
                  "values": ["", "23.976", "24", "25", "29.97", "29.97df", "30", "50", "60"]},
-                {"kind": "line", "label": "Début de la timeline", "flag": "--start",
+                {"kind": "line", "label": "Timeline start", "flag": "--start",
                  "value": "01:00:00:00"}],
-     "status": ("Marqueurs prêts", "Problème")},
-    {"id": "copy", "name": "Archiver un projet", "script": "archive_copy.py", "args": ["copy"],
-     "help": "Copie vérifiée fichier par fichier. N'efface rien, n'écrase rien.",
-     "fields": [folder("Projet"), folder("Dossier d'archives")],
-     "status": ("Copie complète", "Copie incomplète")},
-    {"id": "verify", "name": "Revérifier une archive", "script": "archive_copy.py",
-     "args": ["verify"], "help": "Relit une archive et la compare à ses checksums.",
-     "fields": [folder("Projet archivé")],
-     "status": ("Archive intacte", "Archive endommagée ou incomplète")},
-    {"id": "compare", "name": "Comparer deux dossiers", "script": "archive_copy.py",
-     "args": ["compare"], "help": "Est-ce que tout le dossier A se trouve aussi dans B ?",
-     "fields": [folder("Dossier A"), folder("Dossier B"),
-                {"kind": "bool", "label": "Rapide : noms et tailles seulement", "flag": "--quick"}],
-     "status": ("Tout A est dans B", "Des fichiers de A manquent ou diffèrent dans B")},
+     "status": ("Markers ready", "Problem")},
+    {"id": "copy", "name": "Archive a project", "script": "archive_copy.py", "args": ["copy"],
+     "help": "A copy verified file by file. Deletes nothing, overwrites nothing.",
+     "fields": [folder("Project"), folder("Archive folder")],
+     "status": ("Copy complete", "Copy incomplete")},
+    {"id": "verify", "name": "Verify an archive", "script": "archive_copy.py",
+     "args": ["verify"], "help": "Reads an archive again and compares it with its checksums.",
+     "fields": [folder("Archived project")],
+     "status": ("Archive intact", "Archive damaged or incomplete")},
+    {"id": "compare", "name": "Compare two folders", "script": "archive_copy.py",
+     "args": ["compare"], "help": "Is everything in folder A also in B ?",
+     "fields": [folder("Folder A"), folder("Folder B"),
+                {"kind": "bool", "label": "Quick : names and sizes only", "flag": "--quick"}],
+     "status": ("All of A is in B", "Files of A are missing or different in B")},
 ]
 
 
@@ -81,7 +81,7 @@ class PathEdit(QLineEdit):
     def __init__(self, kind: str):
         super().__init__()
         self.kind = kind
-        self.setPlaceholderText("Glisse un dossier ici" if kind == "folder" else "Glisse un EDL ici")
+        self.setPlaceholderText("Drop a folder here" if kind == "folder" else "Drop an EDL here")
 
     def fits(self, mime) -> str:
         path = mime.urls()[0].toLocalFile() if mime.hasUrls() else ""
@@ -104,9 +104,9 @@ class PathEdit(QLineEdit):
     def browse(self):
         start = self.text() or str(Path.home())
         if self.kind == "folder":
-            path = QFileDialog.getExistingDirectory(self, "Choisir un dossier", start)
+            path = QFileDialog.getExistingDirectory(self, "Choose a folder", start)
         else:
-            path = QFileDialog.getOpenFileName(self, "Choisir un EDL", start, "EDL (*.edl)")[0]
+            path = QFileDialog.getOpenFileName(self, "Choose an EDL", start, "EDL (*.edl)")[0]
         if path:
             self.setText(str(Path(path)))
 
@@ -129,7 +129,7 @@ class ToolPage(QWidget):
             if f["kind"] in ("folder", "edl"):
                 w = PathEdit(f["kind"])
                 w.setText(saved or "")
-                button = QPushButton("Choisir…")
+                button = QPushButton("Choose…")
                 button.clicked.connect(w.browse)
                 row = QHBoxLayout()
                 row.setSpacing(8)
@@ -144,7 +144,7 @@ class ToolPage(QWidget):
                 w.setFixedWidth(120)
             elif f["kind"] == "notes":            # client text : never saved in the settings
                 w = QPlainTextEdit()
-                w.setPlaceholderText("03:31 à 04:11  Noirs trop sombres")
+                w.setPlaceholderText("03:31 to 04:11  Blacks too dark")
                 w.setTabChangesFocus(True)
                 w.setFixedHeight(128)
             elif f["kind"] == "line":
@@ -152,7 +152,7 @@ class ToolPage(QWidget):
             elif f["kind"] == "choice":
                 w = QComboBox()
                 for v in f["values"]:
-                    w.addItem(v or "Choisir…", v)
+                    w.addItem(v or "Choose…", v)
                 w.setCurrentIndex(max(0, w.findData(saved)))
                 w.setFixedWidth(160)
             else:
@@ -162,7 +162,7 @@ class ToolPage(QWidget):
             self.inputs.append((key, f, w))
             name = "" if f["kind"] == "bool" else f["label"]
             if f["kind"] in ("folder", "edl") and not f["need"]:
-                name += " (facultatif)"
+                name += " (optional)"
             label = QLabel(name)
             label.setProperty("role", "label")
             label.setFixedWidth(160)
@@ -177,11 +177,11 @@ class ToolPage(QWidget):
                 text = w.text().strip().strip('"')
                 if not text:
                     if f["need"]:
-                        return [], f"Il manque : {f['label']}"
+                        return [], f"Missing : {f['label']}"
                     continue
                 exists = Path(text).is_dir() if f["kind"] == "folder" else Path(text).is_file()
                 if not exists:
-                    return [], f"Introuvable : {text}"
+                    return [], f"Not found : {text}"
                 if f["flag"]:
                     args.append(f"{f['flag']}={text}")
                 else:
@@ -190,13 +190,13 @@ class ToolPage(QWidget):
                 args.append(f"{f['flag']}={w.value()}")
             elif f["kind"] == "notes":
                 if not w.toPlainText().strip():
-                    return [], f"Il manque : {f['label']}"
+                    return [], f"Missing : {f['label']}"
                 paths.append("-")
             elif f["kind"] == "line":
                 args.append(f"{f['flag']}={w.text().strip()}")
             elif f["kind"] == "choice":
                 if not w.currentData():
-                    return [], f"Il manque : {f['label']}"
+                    return [], f"Missing : {f['label']}"
                 args.append(f"{f['flag']}={w.currentData()}")
             elif w.isChecked():
                 args.append(f["flag"])
@@ -233,12 +233,12 @@ class RunPage(QWidget):
         title = QLabel(tool["name"])
         title.setStyleSheet("font-size: 17px; font-weight: 600;")
 
-        self.run = QPushButton("Lancer")
+        self.run = QPushButton("Run")
         self.run.setProperty("primary", True)
         self.run.setShortcut("Ctrl+Return")
-        self.run.setToolTip("Ctrl+Entrée")
-        self.stop = QPushButton("Arrêter")
-        self.open = QPushButton("Ouvrir le dossier du rapport")
+        self.run.setToolTip("Ctrl+Enter")
+        self.stop = QPushButton("Stop")
+        self.open = QPushButton("Open report folder")
         self.open.setVisible(False)
         self.status = QLabel()
         self.status.setWordWrap(True)
@@ -252,7 +252,7 @@ class RunPage(QWidget):
         self.progress.setTextVisible(False)
         self.view = QTextBrowser()
         self.view.setOpenLinks(False)
-        self.view.setPlaceholderText("Le rapport s'affiche ici.")
+        self.view.setPlaceholderText("The report shows here.")
         box = QVBoxLayout(self)
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(12)
@@ -304,7 +304,7 @@ class RunPage(QWidget):
         script = ui.REPO / page.tool["script"]
         args, missing = page.command()
         if not missing and not script.is_file():
-            missing = f"Script introuvable : {script}"
+            missing = f"Script not found : {script}"
         if missing:
             self.say(missing, WARN)
             return
@@ -316,7 +316,7 @@ class RunPage(QWidget):
         self.open.setVisible(False)
         self.progress.setRange(0, 0)
         self.busy(True)
-        self.say("En cours…")
+        self.say("Running…")
         self.process.start(str(PYTHON), [str(script), *args])
         for _, f, w in page.inputs:
             if f["kind"] == "notes":
@@ -354,12 +354,12 @@ class RunPage(QWidget):
         tool = self.form.tool
         good, bad = tool["status"]
         if self.stopped:
-            again = " Relancer continue la copie." if tool["id"] == "copy" else ""
-            self.say("Arrêté." + again, WARN)
+            again = " Run again to continue the copy." if tool["id"] == "copy" else ""
+            self.say("Stopped." + again, WARN)
         elif how != QProcess.NormalExit or code not in (0, 1) or self.crashed:
-            self.say("N'a pas pu rouler. Ce n'est pas un résultat.", BAD)
+            self.say("Could not run. This is not a result.", BAD)
         elif code == 0 and self.warned:
-            self.say(good + ", avec des avertissements à lire", WARN)
+            self.say(good + ", with warnings to read", WARN)
         else:
             self.say(good if code == 0 else bad, GOOD if code == 0 else tool.get("color", BAD))
         if self.report and self.report.is_file() and not self.stopped and not self.crashed:
@@ -371,7 +371,7 @@ class RunPage(QWidget):
         else:
             shown = self.problems[:500]
             if len(self.problems) > len(shown):
-                shown.append(f"… et {len(self.problems) - 500} autres")
+                shown.append(f"… and {len(self.problems) - 500} more")
             self.view.setPlainText("\n".join(shown + [""] * bool(shown) + list(self.lines)))
 
     def tidy(self):
@@ -405,7 +405,7 @@ class RunPage(QWidget):
     def failed(self, error):
         if error == QProcess.FailedToStart:       # no finished signal in this case
             self.busy(False)
-            self.say("Python n'a pas démarré.", BAD)
+            self.say("Python did not start.", BAD)
 
     def halt(self):
         self.stopped = True

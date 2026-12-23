@@ -1,4 +1,4 @@
-"""Livrer > Rendus par marqueurs, and Livrer > Vérification avant rendu."""
+"""Deliver > Renders from markers, and Deliver > Pre-render check."""
 from __future__ import annotations
 
 from collections import Counter
@@ -14,7 +14,7 @@ import ui
 from link import Link, LivePage
 from runner import PathEdit
 
-LENGTHS = {"marker": "Durée du marqueur", "note": "Frames dans la note", "fixed": "Durée fixe"}
+LENGTHS = {"marker": "Marker duration", "note": "Frames in the note", "fixed": "Fixed length"}
 
 
 def spin(least: int, most: int, value: int, tip: str) -> QSpinBox:
@@ -52,45 +52,45 @@ class RenderPage(LivePage):
         self.preset = QComboBox()
         self.color = QComboBox()
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Texte du marqueur")
-        self.skip = spin(0, 9999, 0, "Marqueurs à sauter au début")
-        self.limit = spin(0, 9999, 0, "Nombre maximum de rendus, 0 pour tous")
-        self.limit.setSpecialValueText("tous")
+        self.search.setPlaceholderText("Marker text")
+        self.skip = spin(0, 9999, 0, "Markers to skip at the start")
+        self.limit = spin(0, 9999, 0, "Most renders to make, 0 for all")
+        self.limit.setSpecialValueText("all")
         self.folder = PathEdit("folder")
-        self.browse = QPushButton("Choisir…")
+        self.browse = QPushButton("Choose…")
         self.browse.clicked.connect(self.folder.browse)
-        self.name = QLineEdit("{timeline}_{num}_{nom}")
-        insert = QPushButton("Insérer")
+        self.name = QLineEdit("{timeline}_{num}_{name}")
+        insert = QPushButton("Insert")
         menu = QMenu(insert)
         for token, label in render_names.TOKENS.items():
             menu.addAction(f"{label}   {token}", lambda t=token: self.name.insert(t))
         insert.setMenu(menu)
-        self.start = spin(0, 99999, 1, "Premier numéro")
-        self.pad = spin(1, 6, 2, "Nombre de chiffres")
-        self.step = spin(1, 1000, 1, "Écart entre deux numéros")
+        self.start = spin(0, 99999, 1, "First number")
+        self.pad = spin(1, 6, 2, "Number of digits")
+        self.step = spin(1, 1000, 1, "Step between two numbers")
         self.length = QComboBox()
         for k, v in LENGTHS.items():
             self.length.addItem(v, k)
-        self.frames = spin(1, 999999, 48, "Durée en frames")
+        self.frames = spin(1, 999999, 48, "Length in frames")
 
         form = QFormLayout()
         form.setSpacing(8)
         form.setLabelAlignment(Qt.AlignLeft)
-        for label, w in (("Préréglage", self.preset),
-                         ("Marqueurs", line(self.color, self.search, "Sauter", self.skip, "Au plus",
+        for label, w in (("Preset", self.preset),
+                         ("Markers", line(self.color, self.search, "Skip", self.skip, "At most",
                                             self.limit, stretch=1)),
-                         ("Durée", line(self.length, self.frames)),
-                         ("Nom", line(self.name, insert, stretch=0)),
-                         ("Numéros", line("À partir de", self.start, "Chiffres", self.pad, "Écart", self.step)),
-                         ("Dossier", line(self.folder, self.browse, stretch=0))):
+                         ("Length", line(self.length, self.frames)),
+                         ("Name", line(self.name, insert, stretch=0)),
+                         ("Numbers", line("From", self.start, "Digits", self.pad, "Step", self.step)),
+                         ("Folder", line(self.folder, self.browse, stretch=0))):
             form.addRow(ui.row_name(label), w)
-        self.list = ui.table(["Timecode", "Fichier", "Frames", "Remarque"], [104, 230, 56])
+        self.list = ui.table(["Timecode", "File", "Frames", "Note"], [104, 230, 56])
         self.list.setUniformRowHeights(True)
-        self.refresh = QPushButton("Actualiser")
-        self.back = QPushButton("Retirer de la file")
-        self.back.setToolTip("Retire les rendus que cette page vient d'ajouter")
+        self.refresh = QPushButton("Refresh")
+        self.back = QPushButton("Remove from queue")
+        self.back.setToolTip("Removes the renders this page just added")
         self.back.setEnabled(False)
-        self.run = QPushButton("Ajouter à la file")
+        self.run = QPushButton("Add to queue")
         self.run.setProperty("primary", True)
         act = QHBoxLayout()
         act.setSpacing(8)
@@ -109,6 +109,8 @@ class RenderPage(LivePage):
                        "frames": self.frames, "folder": self.folder}
         for k, w in self.fields.items():
             if (v := settings.value(f"render/{k}")) not in (None, ""):
+                if k == "name":                      # saved while the window was in French
+                    v = v.replace("{nom}", "{name}").replace("{duree}", "{frames}")
                 w.setValue(int(v)) if isinstance(w, QSpinBox) else w.setText(v)
         self.length.setCurrentIndex(max(0, self.length.findData(settings.value("render/length"))))
         self.typing = QTimer(self, singleShot=True, interval=200)
@@ -156,14 +158,14 @@ class RenderPage(LivePage):
             self.filling = True
             wanted = self.preset.currentData() or self.settings.value("render/preset")
             self.preset.clear()
-            self.preset.addItem("Choisir un préréglage", None)
+            self.preset.addItem("Choose a preset", None)
             for p in result["presets"]:
                 self.preset.addItem(p, p)
             self.preset.setCurrentIndex(max(0, self.preset.findData(wanted)))
             old = self.color.currentData()
             tally = Counter(m["color"] for m in result["markers"])
             self.color.clear()
-            self.color.addItem(f"Toutes  ({len(result['markers'])})", "")
+            self.color.addItem(f"All  ({len(result['markers'])})", "")
             for c, n in tally.most_common():
                 self.color.addItem(ui.dot(c), f"{c}  ({n})", c)
             self.color.setCurrentIndex(max(0, self.color.findData(old)))
@@ -209,7 +211,7 @@ class RenderPage(LivePage):
                                             else ui.BAD if j["stop"] else ui.WARN))
             self.list.addTopLevelItem(row)
         n = len(self.jobs)
-        self.run.setText(f"Ajouter {n} rendu{'s' * (n > 1)} à la file")
+        self.run.setText(f"Add {n} render{'s' * (n > 1)} to queue")
         self.enable()
 
     def remember(self):
@@ -225,13 +227,13 @@ class RenderPage(LivePage):
             return
         folder, preset = Path(self.folder.text().strip()), self.preset.currentData()
         if not folder.is_dir():
-            self.say("Ce dossier n'existe pas.", ui.WARN)
+            self.say("This folder does not exist.", ui.WARN)
             return
         n, warned = len(self.jobs), sum(bool(j["warn"]) for j in self.jobs)
-        text = (f"{n} rendu{'s' * (n > 1)}, préréglage {preset}\n{folder}\n"
-                + (f"{warned} avec un avertissement\n" if warned else "")
-                + "\nLe préréglage remplace les réglages actuels de la page Deliver. "
-                  "Les rendus vont dans la file, je n'en lance aucun.\n\nAjouter ?")
+        text = (f"{n} render{'s' * (n > 1)}, preset {preset}\n{folder}\n"
+                + (f"{warned} with a warning\n" if warned else "")
+                + "\nThe preset replaces the current settings of the Deliver page. "
+                  "The renders go to the queue, none is started.\n\nAdd them ?")
         if not ui.confirm(self, text):
             return
         self.remember()
@@ -244,7 +246,7 @@ class RenderPage(LivePage):
                 self.load(error, ui.BAD)
                 return
             self.batch = r["ids"]
-            self.load(f"{len(r['ids'])} rendu(s) dans la file. Lance-les dans Resolve.", ui.GOOD)
+            self.load(f"{len(r['ids'])} render(s) in the queue. Start them in Resolve.", ui.GOOD)
         self.link.ask("add_jobs", done, preset=preset, folder=str(folder),
                       jobs=[{k: j[k] for k in ("frame", "frames", "name")} for j in self.jobs])
 
@@ -256,7 +258,7 @@ class RenderPage(LivePage):
             ok = r["done"] == r["found"]
             if ok:
                 self.batch = []
-            self.load(f"{r['done']} rendu(s) retiré(s) de la file.", ui.GOOD if ok else ui.BAD)
+            self.load(f"{r['done']} render(s) removed from the queue.", ui.GOOD if ok else ui.BAD)
         self.link.ask("remove_jobs", done, ids=self.batch)
 
 
@@ -268,17 +270,17 @@ class CheckPage(LivePage):
         self.settings, self.journal = settings, str(journal)
         self.busy = False
         self.words = QLineEdit(settings.value("check/words") or "Checker, Face-Off")
-        self.words.setToolTip("Noms de nodes, d'OFX ou de LUT, séparés par des virgules")
-        self.run = QPushButton("Vérifier")
+        self.words.setToolTip("Names of nodes, OFX or LUTs, separated by commas")
+        self.run = QPushButton("Check")
         self.run.setProperty("primary", True)
-        self.light = QPushButton("Tout rallumer")
-        self.light.setToolTip("Rallume ce que les bascules ont éteint")
-        self.forget = QPushButton("Oublier les introuvables")
-        title = QLabel("Vérification avant rendu")
+        self.light = QPushButton("Turn all back on")
+        self.light.setToolTip("Turns back on what the switches turned off")
+        self.forget = QPushButton("Forget the missing ones")
+        title = QLabel("Pre-render check")
         title.setStyleSheet("font-size: 17px; font-weight: 600;")
         form = QFormLayout()
-        form.addRow(ui.row_name("Doivent être éteints"), self.words)
-        self.list = ui.table(["Node", "Problème", "Où"], [180, 200])
+        form.addRow(ui.row_name("Must be off"), self.words)
+        self.list = ui.table(["Node", "Problem", "Where"], [180, 200])
         act = QHBoxLayout()
         act.setSpacing(8)
         act.addWidget(self.run)
@@ -289,8 +291,8 @@ class CheckPage(LivePage):
         box.setContentsMargins(0, 0, 0, 0)
         box.setSpacing(12)
         box.addWidget(title)
-        box.addWidget(ui.caption("Lit tous les nodes de la timeline, des groupes et des plans. "
-                                 "Rien n'est modifié tant que tu ne rallumes rien."))
+        box.addWidget(ui.caption("Reads every node of the timeline, the groups and the clips. "
+                                 "Nothing changes unless you turn something back on."))
         box.addLayout(form)
         box.addLayout(act)
         box.addWidget(self.list, 1)
@@ -309,7 +311,7 @@ class CheckPage(LivePage):
 
     def take(self, m: dict):
         if "progress" in m and self.busy:
-            self.say(f"Plans lus : {m['progress'][0]} / {m['progress'][1]}")
+            self.say(f"Clips read : {m['progress'][0]} / {m['progress'][1]}")
         elif "timeline" in m and not self.busy:
             self.clean()
             self.say("")
@@ -326,7 +328,7 @@ class CheckPage(LivePage):
     def check(self):
         words = [w.strip() for w in self.words.text().split(",") if w.strip()]
         if not words:
-            self.say("Écris au moins un nom à surveiller.", ui.WARN)
+            self.say("Type at least one name to look for.", ui.WARN)
             return
         self.settings.setValue("check/words", self.words.text())
         self.clean()
@@ -337,10 +339,10 @@ class CheckPage(LivePage):
             self.busy = False
             self.show_state()
             if error:
-                self.say(f"Pas vérifié. {error}", ui.BAD)
+                self.say(f"Not checked. {error}", ui.BAD)
                 return
-            for kind, items in (("allumé", r["lit"]), ("éteint par une bascule", r["off"]),
-                                ("éteint, puis introuvable", r["lost"])):
+            for kind, items in (("on", r["lit"]), ("turned off by a switch", r["off"]),
+                                ("turned off, then not found", r["lost"])):
                 for x in items:
                     row = QTreeWidgetItem([x["label"], kind, x["where"]])
                     row.setData(0, Qt.UserRole, x["frame"])
@@ -349,17 +351,17 @@ class CheckPage(LivePage):
             self.forget.setVisible(bool(r["lost"]))
             n = len(r["lit"]) + len(r["off"]) + len(r["lost"])
             if not r["nodes"]:
-                self.say("Pas vérifié : Resolve n'a donné aucun node.", ui.BAD)
+                self.say("Not checked : Resolve gave no nodes.", ui.BAD)
             elif n:
-                self.say(f"{n} point(s) à régler, {r['nodes']} nodes lus", ui.WARN)
+                self.say(f"{n} thing(s) to fix, {r['nodes']} nodes read", ui.WARN)
             else:
-                self.say(f"Rien trouvé, {r['nodes']} nodes lus", ui.GOOD)
+                self.say(f"Nothing found, {r['nodes']} nodes read", ui.GOOD)
         self.link.ask("check", done, words=words, journal=self.journal)
 
     def fix(self, **how):
         def done(r, error):
             if error or r["failed"]:
-                self.say(error or f"{r['failed']} node(s) refusé(s) par Resolve.", ui.BAD)
+                self.say(error or f"{r['failed']} node(s) refused by Resolve.", ui.BAD)
                 return
             self.check()
         self.link.ask("pending", done, journal=self.journal, **how)

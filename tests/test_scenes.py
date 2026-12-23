@@ -1,4 +1,4 @@
-"""Grader > Scènes, with the real shot_match.py in its own process and a fake Resolve.
+"""Grade > Scenes, with the real shot_match.py in its own process and a fake Resolve.
 
 Run from the repo root:  python -m unittest tests.test_scenes -v
 """
@@ -115,12 +115,12 @@ class Group(Base):
 
         from scenes_page import scene_name
         for s in (*shot_match.FLAG_COLOURS, shot_match.NO_FLAG):
-            self.assertEqual(scene_name(s), "Scène " + shot_match.scene_label(s))
+            self.assertEqual(scene_name(s), "Scene " + shot_match.scene_label(s))
 
     def test_says_so_before_resolve_moves(self):
         self.yes = False
         self.run_it(self.page.go)
-        self.assertIn("page Edit", self.said[-1])
+        self.assertIn("Edit page", self.said[-1])
         self.assertIsNone(self.page.plan)                           # refused : nothing started
         self.yes = True
         self.run_it(self.page.go)
@@ -130,9 +130,9 @@ class Group(Base):
         self.assertEqual((asked, len(self.said)), (2, 2))           # once a session is enough
 
     def test_list_and_pictures(self):
-        self.assertEqual(self.states(), {"Blue": "Prête", "Cyan": "Sans héros", "No flag": "À trier"})
+        self.assertEqual(self.states(), {"Blue": "Ready", "Cyan": "No hero", "No flag": "To sort"})
         self.wait(lambda: sum(bool(p) for p in self.page.pix.values()) >= 3, "pictures")
-        self.assertIn("Héros", self.page.grid.item(0).text())
+        self.assertIn("Hero", self.page.grid.item(0).text())
         self.assertNotIn("moves", self.get())                       # the playhead stayed
         self.shot("scenes")
 
@@ -154,7 +154,7 @@ class Group(Base):
         self.page.grid.item(0).setSelected(True)
         self.page.to.setCurrentIndex(self.page.to.findData("Red"))
         self.run_it(self.page.move_to)
-        self.wait(lambda: "même média" in self.text(), "said")
+        self.wait(lambda: "same media" in self.text(), "said")
 
     def test_choose_the_hero(self):
         self.select("A001.mov")
@@ -167,7 +167,7 @@ class Group(Base):
         self.run_it(self.page.refresh)
         self.select("A002.mov")
         self.run_it(self.page.pick)
-        self.assertIn("posé à la main", self.text())
+        self.assertIn("placed by hand", self.text())
         self.assertFalse(self.get()["clips"][2].get("marks"))
 
     def test_several_flags_are_said_before_shot_match_starts(self):
@@ -178,7 +178,7 @@ class Group(Base):
         self.open("Blue")
         self.page.go.click()
         self.assertFalse(self.page.active())
-        self.assertIn("plusieurs flags", self.text())
+        self.assertIn("several flags", self.text())
 
 
 @unittest.skipIf(shot_match is None, "shot_match needs numpy and tifffile")
@@ -187,12 +187,12 @@ class Preview(Base):
         before = self.get()
         self.run_it(self.page.go)
         after = self.get()
-        self.assertIn("Rien n'a été écrit", self.text())
+        self.assertIn("Nothing was written", self.text())
         for k in ("clips", "tc", "page"):                           # nodes, wheels, versions, playhead
             self.assertEqual(before[k], after[k], k)
-        self.assertEqual(self.states()["Blue"], "Aperçu fait")
+        self.assertEqual(self.states()["Blue"], "Previewed")
         self.assertEqual(self.page.stack.currentIndex(), 1)
-        self.assertEqual(self.page.go.text(), "Écrire 2 plans")
+        self.assertEqual(self.page.go.text(), "Write 2 shots")
         gains = {r["name"]: r["gain"][1] for r in self.page.plan["rows"] if not r["hero"]}
         self.assertAlmostEqual(gains["A001.mov"], 1 / 1.3, delta=0.05)
         self.assertAlmostEqual(gains["A002.mov"], 1 / 0.8, delta=0.08)
@@ -205,31 +205,31 @@ class Preview(Base):
         clips[4]["flags"] = ["Blue"]
         self.put(clips=clips)
         self.run_it(self.page.refresh)
-        self.assertEqual(self.states()["Blue"], "À refaire")
-        self.assertEqual(self.page.go.text(), "Refaire l'aperçu")
+        self.assertEqual(self.states()["Blue"], "To redo")
+        self.assertEqual(self.page.go.text(), "Redo preview")
 
     def test_stop_puts_every_node_back(self):
         before = self.nodes()
         self.put(slow=0.15)
         self.page.go.click()
         self.wait(lambda: self.get()["clips"][1]["graph"]["4"][0][1] is False
-                  or "Images" in self.text(), "capture")
+                  or "Frames" in self.text(), "capture")
         self.assertTrue(self.link.locked)
         said = []
         self.link.ask("switch", lambda r, e: said.append(e))        # nothing else may touch the nodes
-        self.assertIn("ShotMatch travaille", said[0])
+        self.assertIn("ShotMatch is working", said[0])
         self.page.stop.click()
         self.settle("stop")
-        self.assertIn("Arrêté", self.text())
+        self.assertIn("Stopped", self.text())
         self.assertEqual(self.nodes(), before)
-        self.assertEqual(self.states()["Blue"], "Prête")
+        self.assertEqual(self.states()["Blue"], "Ready")
         self.assertFalse(self.link.locked)
 
     def test_closing_the_window_stops_it_first(self):
         before = self.nodes()
         self.put(slow=0.1)
         self.page.go.click()
-        self.wait(lambda: "Images" in self.text(), "capture")
+        self.wait(lambda: "Frames" in self.text(), "capture")
         self.yes = False
         self.assertFalse(self.w.close())
         self.yes = True
@@ -241,23 +241,23 @@ class Preview(Base):
         self.page.warned = True                                     # that question has its own test
         self.yes = False
         self.run_it(self.page.map)
-        self.assertIn("4 plans avec un flag", self.said[-1])
+        self.assertIn("4 shots with a flag", self.said[-1])
         self.assertEqual([c["flags"] for c in self.get()["clips"]], [c["flags"] for c in self.clips])
         self.yes = True
         self.run_it(self.page.map)
         flags = [c["flags"] for c in self.get()["clips"]]
         self.assertTrue(all(len(f) <= 1 for f in flags), flags)
-        self.assertIn("rangé", self.text())
+        self.assertIn("moved", self.text())
 
     def test_propose_a_hero(self):
         clips = self.get()["clips"]
         clips[0]["marks"] = {}
         self.put(clips=clips)
         self.run_it(self.page.refresh)
-        self.assertEqual(self.states()["Blue"], "Sans héros")
+        self.assertEqual(self.states()["Blue"], "No hero")
         self.run_it(self.page.offer)
         self.assertEqual(sum(bool(c.get("marks")) for c in self.get()["clips"]), 1)
-        self.assertEqual(self.states()["Blue"], "Prête")
+        self.assertEqual(self.states()["Blue"], "Ready")
 
 
 @unittest.skipIf(shot_match is None, "shot_match needs numpy and tifffile")
@@ -281,7 +281,7 @@ class Faces(Base):
         self.assertTrue(self.page.rows.isColumnHidden(1))
         self.shot("visages_plans")
         self.run_it(self.page.go, "write")
-        self.assertIn("2 plans écrits", self.text())
+        self.assertIn("2 shots written", self.text())
         self.page.stack.setCurrentIndex(0)
         self.page.by.setCurrentIndex(self.page.by.findData("set"))
         self.page.enable()
@@ -301,7 +301,7 @@ class Faces(Base):
         self.assertEqual(g["A001.mov"], g["A002.mov"])
         self.assertEqual(g["A001.mov"], g["A003.mov"])
         row = next(r for r in self.page.plan["rows"] if r["name"] == "A004.mov")
-        self.assertIn("pas de visage", row["doubt"][0])
+        self.assertIn("no face", row["doubt"][0])
 
     def test_light_that_changes_in_a_recording(self):
         clips = self.get()["clips"]
@@ -331,7 +331,7 @@ class Faces(Base):
         self.run_it(self.page.refresh)
         self.run_it(self.page.go)
         self.assertEqual(self.page.plan["by"], "set")
-        self.assertIn("visage du héros", self.page.lead_text.text())
+        self.assertIn("hero's face", self.page.lead_text.text())
 
 
 @unittest.skipIf(shot_match is None, "shot_match needs numpy and tifffile")
@@ -352,20 +352,20 @@ class Write(Base):
     def test_write_then_go_back(self):
         self.run_it(self.page.go)
         self.assertIn("layer 3", self.said[-1])
-        self.assertIn("2 plans écrits et contrôlés", self.text())
+        self.assertIn("2 shots written and checked", self.text())
         self.assertAlmostEqual(self.slopes()[1], 1 / 1.3, delta=0.05)
         self.assertAlmostEqual(self.slopes()[2], 1 / 0.8, delta=0.08)
         self.assertEqual(self.slopes("4"), [1.1] * 5)
         self.same_grades(1, 2)                                       # and no version left behind
-        self.assertEqual(self.states()["Blue"], "Matchée")
+        self.assertEqual(self.states()["Blue"], "Matched")
         self.assertEqual(self.get()["page"], "color")
         self.shot("ecrit")
         self.run_it(self.page.restore)
-        self.assertIn("2 plans remis", self.text())
+        self.assertIn("2 shots put back", self.text())
         self.same_grades(1, 2)
         for n in (1, 2):
             self.assertEqual(self.get()["clips"][n]["cdl"]["3"]["Slope"], "1.0000 1.0000 1.0000")
-        self.assertEqual(self.states()["Blue"], "Aperçu fait")
+        self.assertEqual(self.states()["Blue"], "Previewed")
         self.assertFalse(self.page.batch())
 
     def test_goes_back_to_his_own_gain_even_after_two_matches(self):
@@ -377,7 +377,7 @@ class Write(Base):
         self.page.enable()
         self.run_it(self.page.go, "preview again")
         self.run_it(self.page.go, "write again")
-        self.assertIn("2 plans écrits", self.text())
+        self.assertIn("2 shots written", self.text())
         self.assertAlmostEqual(self.slopes()[1], 1 / 1.3, delta=0.05)
         self.run_it(self.page.restore)
         self.assertAlmostEqual(self.slopes()[1], 1.4, delta=0.02)
@@ -389,8 +389,8 @@ class Write(Base):
         self.put(clips=clips)
         self.clean = self.get()
         self.run_it(self.page.go)
-        self.assertIn("autre chose qu'un Gain", self.text())
-        self.assertIn("1 plan écrit", self.text())
+        self.assertIn("more than a Gain", self.text())
+        self.assertIn("1 shot written", self.text())
         self.same_grades(2)
 
     def test_undo_in_the_wrong_layer(self):
@@ -398,29 +398,29 @@ class Write(Base):
         self.clean = self.get()
         self.put(shown=4)
         self.run_it(self.page.restore)
-        self.assertIn("Affiche le layer 3", self.text())
+        self.assertIn("Show layer 3", self.text())
         self.same_grades()
         self.put(shown=3)
         self.run_it(self.page.restore)
-        self.assertIn("2 plans remis", self.text())
+        self.assertIn("2 shots put back", self.text())
 
     def test_a_run_cut_short_can_still_go_back(self):
         """Power cut after the write : the copy is still there, and the journal names it."""
         self.run_it(self.page.go)
         clips, written = self.get()["clips"], self.page.written()
-        clips[1]["versions"] = {"Avant ShotMatch": {k: self.clean["clips"][1][k] for k in ("graph", "cdl")}}
-        next(e for e in written[0]["items"] if e["uid"] == "i1")["spare"] = "Avant ShotMatch"
+        clips[1]["versions"] = {"Before ShotMatch": {k: self.clean["clips"][1][k] for k in ("graph", "cdl")}}
+        next(e for e in written[0]["items"] if e["uid"] == "i1")["spare"] = "Before ShotMatch"
         self.put(clips=clips)
         self.page.keep(written)
         self.run_it(self.page.restore)
-        self.assertIn("2 plans remis", self.text())
+        self.assertIn("2 shots put back", self.text())
         self.same_grades(2)
 
     def test_a_copy_resolve_will_not_rename_is_named(self):
         self.put(shown_until=3, no_rename=True)
         self.run_it(self.page.go)
-        self.assertIn("Avant ShotMatch", self.text())
-        n, = [n for n, c in enumerate(self.get()["clips"]) if c.get("version") == "Avant ShotMatch"]
+        self.assertIn("Before ShotMatch", self.text())
+        n, = [n for n, c in enumerate(self.get()["clips"]) if c.get("version") == "Before ShotMatch"]
         for key in ("graph", "cdl"):                                 # on the good grade, under that name
             self.assertEqual(self.get()["clips"][n].get(key), self.clean["clips"][n].get(key))
 
@@ -439,7 +439,7 @@ class Write(Base):
         row = next(rows.topLevelItem(n) for n in range(2)
                    if rows.topLevelItem(n).data(0, Qt.UserRole)["name"] == "A001.mov")
         row.setCheckState(0, Qt.Unchecked)
-        self.assertEqual(self.page.go.text(), "Écrire 1 plan")
+        self.assertEqual(self.page.go.text(), "Write 1 shot")
         self.run_it(self.page.go)
         self.assertIsNotNone(self.slopes()[2])
         self.same_grades(2)
@@ -447,7 +447,7 @@ class Write(Base):
     def test_wrong_layer_stops_at_the_first_shot(self):
         self.put(shown=4)
         self.run_it(self.page.go)
-        self.assertIn("Affiche le layer 3", self.text())
+        self.assertIn("Show layer 3", self.text())
         self.assertEqual(self.get()["writes"], 1)
         self.same_grades()
         self.assertFalse(self.page.batch())
@@ -461,18 +461,18 @@ class Write(Base):
         self.put(clips=clips, shown=4)
         self.clean = self.get()
         self.run_it(self.page.go)
-        self.assertIn("Affiche le layer 3", self.text())
+        self.assertIn("Show layer 3", self.text())
         self.same_grades()
         self.put(shown=3)                                            # and it still can be written
         self.run_it(self.page.go)
-        self.assertIn("2 plans écrits", self.text())
+        self.assertIn("2 shots written", self.text())
         self.assertAlmostEqual(self.slopes()[1], 1 / 1.3, delta=0.05)
 
     def test_layer_changed_on_the_way(self):
         self.put(shown_until=3)                                      # rehearsal, first shot, then astray
         self.run_it(self.page.go)
-        self.assertIn("remis comme avant", self.text())
-        self.assertIn("1 plan écrit", self.text())
+        self.assertIn("put back", self.text())
+        self.assertIn("1 shot written", self.text())
         self.same_grades(1, 2)
         self.assertEqual(sum(s is not None for s in self.slopes()), 1)
         self.assertEqual(self.slopes("4"), [1.1] * 5)                # the stray write is gone
@@ -482,7 +482,7 @@ class Write(Base):
             with self.subTest(flaw):
                 self.put(**{flaw: True})
                 self.run_it(self.page.go)
-                self.assertIn("copie de sécurité", self.text())
+                self.assertIn("safety copy", self.text())
                 self.assertNotIn("writes", self.get())
                 self.same_grades()
                 self.put(**{flaw: False})
@@ -492,22 +492,22 @@ class Write(Base):
         clips[1]["remote"] = 1
         self.put(clips=clips)
         self.run_it(self.page.go)
-        self.assertIn("version distante", self.text())
+        self.assertIn("remote version", self.text())
         self.same_grades(2)
 
     def test_regraded_hero(self):
         self.run_it(self.page.recheck)
-        self.assertIn("n'a pas changé", self.text())
+        self.assertIn("did not change", self.text())
         clips = self.get()["clips"]
         clips[0]["cdl"]["3"] = cdl(1.2)
         self.put(clips=clips)
         self.clean = self.get()
         self.run_it(self.page.go)                                    # writing looks for itself
-        self.assertIn("regradé", self.text())
+        self.assertIn("regraded", self.text())
         self.assertNotIn("writes", self.get())
         self.same_grades()
         self.run_it(self.page.recheck)
-        self.assertEqual(self.states()["Blue"], "À refaire")
+        self.assertEqual(self.states()["Blue"], "To redo")
 
     def test_a_shot_graded_since_is_not_taken_back(self):
         self.run_it(self.page.go)
@@ -515,14 +515,14 @@ class Write(Base):
         clips[1]["cdl"]["3"] = cdl(2)
         self.put(clips=clips)
         self.run_it(self.page.restore)
-        self.assertIn("regradé depuis", self.text())
-        self.assertIn("1 plan remis", self.text())
+        self.assertIn("regraded since", self.text())
+        self.assertIn("1 shot put back", self.text())
         self.assertEqual(self.slopes()[1], 2)
 
     def test_refused_versions(self):
         self.put(no_version=["A001.mov", "A002.mov"])
         self.run_it(self.page.go)
-        self.assertIn("refusé la copie", self.text())
+        self.assertIn("refused the safety copy", self.text())
         self.assertNotIn("writes", self.get())
         self.same_grades()
         self.assertFalse(self.page.batch())
@@ -536,10 +536,10 @@ class Write(Base):
         self.run_it(self.page.go, "preview again")
         self.put(slow=0.05)
         self.page.go.click()
-        self.wait(lambda: "Essai" in self.text() or self.page.bar.maximum() == 1, "first shot")
+        self.wait(lambda: "Trial" in self.text() or self.page.bar.maximum() == 1, "first shot")
         self.page.stop.click()
         self.settle("stop")
-        self.assertIn("Arrêté en cours de route", self.text())
+        self.assertIn("Stopped along the way", self.text())
         done = sum(s is not None for s in self.slopes())
         self.assertLess(done, 4)
         self.assertEqual(len((self.page.batch() or {"items": []})["items"]), done)     # so it can be undone

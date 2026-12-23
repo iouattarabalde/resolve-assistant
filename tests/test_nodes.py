@@ -63,10 +63,10 @@ class Nodes(Desk):
     def test_current_clip(self):
         i = self.make("Peau")
         self.shot("nodes")
-        self.assertIn("éteint : 1", self.press(i))
+        self.assertIn("turned off : 1", self.press(i))
         self.assertEqual(self.skins(), [False, False, True])
         self.assertEqual(len(json.loads(self.journal.read_text("utf-8"))["t1"]), 1)
-        self.assertIn("rallumé : 1", self.press(i))
+        self.assertIn("turned back on : 1", self.press(i))
         self.assertEqual(self.skins(), [True, False, True])
         self.assertEqual(json.loads(self.journal.read_text("utf-8")), {})
         self.assertEqual(self.said, [])
@@ -78,14 +78,14 @@ class Nodes(Desk):
     def test_whole_timeline_leaves_his_off_nodes_off(self):
         i = self.make("Peau", "all")
         self.press(i)
-        self.assertIn("Éteindre 2 node(s)", self.said[0])
-        self.assertIn("2 endroit(s)", self.said[0])
+        self.assertIn("Turn off 2 ", self.said[0])
+        self.assertIn("2 place(s)", self.said[0])
         self.assertEqual(self.skins(), [False, False, False])
         self.press(i)
         self.assertEqual(self.skins(), [True, False, True])               # the one he had off stays off
         self.assertEqual(len(self.said), 1)                               # asked once
         self.page.light_all()
-        self.wait(lambda: "Rien à rallumer" in self.page.state.text(), "nothing left")
+        self.wait(lambda: "Nothing to turn back on" in self.page.state.text(), "nothing left")
 
     def test_saying_no_changes_nothing(self):
         i = self.make("Peau", "all")
@@ -100,7 +100,7 @@ class Nodes(Desk):
         for c in clips:
             c["graph"]["2"][1][1] = False
         self.put(clips=clips)
-        self.assertIn("pas par Color Assistant", self.press(i))
+        self.assertIn("not by Color Assistant", self.press(i))
         self.assertNotIn("switched", self.get())
 
     def test_group_and_timeline(self):
@@ -115,7 +115,7 @@ class Nodes(Desk):
         self.put(tc="01:00:02:04")
         self.wait(lambda: self.link.clip["name"] == "C48.mov", "clip without group")
         self.page.rescope(look, "current")
-        self.assertIn("aucun groupe", self.press(look))
+        self.assertIn("in no group", self.press(look))
 
     def test_moved_node_is_not_mistaken(self):
         i = self.make("Peau")
@@ -123,15 +123,15 @@ class Nodes(Desk):
         clips = self.get()["clips"]
         clips[0]["graph"]["2"].insert(1, ["Ciel", False, []])             # Peau is node 3 now
         self.put(clips=clips)
-        self.assertIn("1 introuvable", self.press(i))
+        self.assertIn("1 not found", self.press(i))
         self.assertFalse(self.get()["clips"][0]["graph"]["2"][1][1])      # Ciel stays off
         self.assertEqual(len(json.loads(self.journal.read_text("utf-8"))["t1"]), 1)
 
     def test_a_blink_of_resolve_does_not_erase_the_answer(self):
         i = self.make("Peau")
         said = self.press(i)
-        self.link.set_live(False, "Resolve ne répond pas")
-        self.assertIn("ne répond pas", self.page.state.text())
+        self.link.set_live(False, "Resolve is not answering")
+        self.assertIn("is not answering", self.page.state.text())
         self.link.set_live(True)
         self.assertEqual(self.page.state.text(), "")
         self.page.say(said)
@@ -141,13 +141,13 @@ class Nodes(Desk):
     def test_refused_by_resolve(self):
         i = self.make("Peau", "all")
         self.put(stuck=["Peau"])
-        self.assertIn("2 introuvable(s) ou refusé(s)", self.press(i))
+        self.assertIn("2 not found or refused", self.press(i))
         self.assertEqual(json.loads(self.journal.read_text("utf-8")), {})
 
     def test_unreadable_journal_stops_everything(self):
         self.journal.write_text("{oops")
         i = self.make("Peau")
-        self.assertIn("Je ne touche à aucun node", self.press(i))
+        self.assertIn("No node was touched", self.press(i))
         self.assertNotIn("switched", self.get())
         self.assertEqual(self.journal.read_text(), "{oops")
 

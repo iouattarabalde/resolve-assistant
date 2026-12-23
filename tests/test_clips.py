@@ -1,4 +1,4 @@
-"""Grader > Trouver des plans, against a fake Resolve.
+"""Grade > Find clips, against a fake Resolve.
 
 Run from the repo root:  python -m unittest tests.test_clips -v
 """
@@ -35,8 +35,10 @@ class Clips(Desk):
         super().setUp()
         self.put(**MORE)
         self.wait(lambda: self.link.live, "live")
+        again = []                                   # the read asked for here, not the one before it
+        self.link.message.connect(lambda m: "timeline" in m and again.append(m))
         self.link.tell({"refresh": True})
-        self.wait(lambda: len(self.page.clips) == 5 and not self.page.busy, "clips read")
+        self.wait(lambda: again and len(self.page.clips) == 5 and not self.page.busy, "clips read")
         self.said = []
         self.yes = True
         p = mock.patch.object(ui, "confirm", lambda _, text: self.said.append(text) or self.yes)
@@ -100,7 +102,7 @@ class Clips(Desk):
         self.pick("codec", "ProRes")
         self.yes = False
         self.do("color", "Orange")
-        self.assertEqual(self.said[-1].splitlines()[0], "3 plans, couleur Orange")
+        self.assertEqual(self.said[-1].splitlines()[0], "3 clips, color Orange")
         self.assertEqual(self.field("color"), ["Teal", None, None, None, None])      # said no
         self.yes = True
         self.do("color", "Orange")
@@ -112,7 +114,7 @@ class Clips(Desk):
         self.page.undo()
         self.wait(lambda: not self.page.busy, "undo")
         self.assertEqual(self.field("color")[:3], ["Teal", "Pink", ""])
-        self.assertIn("1 modifié", self.page.state.text())
+        self.assertIn("1 changed since", self.page.state.text())
         self.assertFalse(self.page.back.isEnabled())
 
     def test_flags_shared_by_the_media_or_not(self):
@@ -121,7 +123,7 @@ class Clips(Desk):
             self.pick("codec", "ProRes")
             self.do("flag", "Blue")
             self.assertEqual(sorted(self.field("flags")[0]), ["Blue", "Red"])        # keeps his flag
-            self.assertIn("3 plan(s) changé(s)", self.page.state.text())
+            self.assertIn("3 clip(s) changed", self.page.state.text())
             self.page.undo()
             self.wait(lambda: not self.page.busy, "undo")
             self.assertEqual(self.field("flags")[0], ["Red"])
@@ -131,17 +133,17 @@ class Clips(Desk):
         self.put(locked=["B001.mov"])
         self.do("off")
         self.assertEqual(self.field("on"), [False, None, False, False, False])
-        self.assertIn("1 refusé", self.page.state.text())
-        self.assertIn("1 l'étaient déjà", self.page.state.text())
+        self.assertIn("1 refused", self.page.state.text())
+        self.assertIn("1 already set", self.page.state.text())
         self.page.undo()
         self.wait(lambda: not self.page.busy, "undo")
         self.assertEqual(self.field("on"), [True, None, False, True, True])          # his stays off
 
     def test_group_leaves_grouped_clips_alone(self):
         self.do("group", "Nuit")
-        self.assertIn("change le Pre-Clip", self.said[-1])
+        self.assertIn("changes the Pre-Clip", self.said[-1])
         self.assertEqual(self.field("group"), ["Nuit", "INT", "Nuit", "Nuit", "Nuit"])
-        self.assertIn("1 déjà dans un autre groupe", self.page.state.text())
+        self.assertIn("1 already in another group", self.page.state.text())
         self.page.undo()
         self.wait(lambda: not self.page.busy, "undo")
         self.assertEqual([g or "" for g in self.field("group")], ["", "INT", "", "", ""])
@@ -157,7 +159,7 @@ class Clips(Desk):
 
     def test_classify(self):
         self.do("by_color", "codec")
-        self.assertIn("1 sans valeur", self.said[-1])
+        self.assertIn("1 without a value", self.said[-1])
         got = self.field("color")
         self.assertEqual(got[0], got[2])
         self.assertNotEqual(got[0], got[3])
@@ -170,7 +172,7 @@ class Clips(Desk):
     def test_only_the_selected(self):
         for i in (0, 3):
             self.page.list.topLevelItem(i).setSelected(True)
-        self.assertEqual(self.page.run.text(), "Appliquer à 2 plans")
+        self.assertEqual(self.page.run.text(), "Apply to 2 clips")
         self.do("color", "Navy")
         self.assertEqual(self.field("color"), ["Navy", None, None, "Navy", None])
 
@@ -189,7 +191,7 @@ class Clips(Desk):
         self.page.act()
         self.yes = False
         self.w.close()                                                    # asked, and answered no
-        self.assertIn("coupe en plein milieu", self.said[-1])
+        self.assertIn("cuts it off halfway", self.said[-1])
         self.assertTrue(self.w.isVisible())
         self.w.open_tool("prep")
         self.wait(lambda: self.link.process.state().value == 0, "reader rests once done")
