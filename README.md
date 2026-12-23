@@ -46,13 +46,216 @@ Builds a clean delivery and a broken one with ffmpeg (wrong frame rate, a 12-fra
 handle, a renamed clip, one black frame) and checks that the first passes and each fault in
 the second is caught.
 
+## prep_report.py
+
+What a client delivery holds, before any grading. Read-only, like `qc_check.py`, whose
+probing and EDL code it reuses.
+
+```
+python prep_report.py DELIVERY --edl CUT.edl
+```
+
+It groups the clips by codec, resolution and frame rate, then flags : clips in the cut but not
+delivered, cuts running outside the media, handles under `--handles` (default 24), unreadable
+files, missing timecode, duplicate names, mixed frame rates, and a missing reference or timeline.
+With an EDL it also counts transitions, retimes and unused clips, the signals of conform work.
+It never turns them into hours or a price. The report goes to `prep_reports/`, same exit codes
+as `qc_check.py`.
+
+**Limits of v1.** CMX3600 EDL only : an XML or AAF is listed, not read. RAW clips and frame
+sequences are counted, their handles are not checked. Handles are measured with the clip's own
+frame rate, so check retimed and off-speed clips by eye. A reference is recognised by a file or
+folder named ref, reference or offline.
+
+```
+python -m unittest tests.test_prep_report -v
+```
+
+## archive_copy.py
+
+Copies a finished project to an archive drive and proves the copy is complete. It never deletes
+and never overwrites : clearing the source stays a manual decision.
+
+```
+python archive_copy.py copy PROJECT ARCHIVE_ROOT
+python archive_copy.py verify ARCHIVED_PROJECT
+python archive_copy.py compare A B
+```
+
+`copy` writes each file under a temporary name, re-reads it, then gives it its real name. The
+checksums go in `_CHECKSUMS.b2` inside the archived project. A stopped run continues with the same
+command. `verify` re-reads an archive years later. `compare` says whether everything in A is also
+in B, for a copy made by another tool ; `--quick` checks names and sizes only and misses
+corruption. Exit codes : 0 complete, 1 problem, 2 could not run.
+
+**Limits.** The re-read right after a copy may come from memory rather than the disk : before
+clearing a source, eject the drive, plug it back in and run `verify`. System files (`.DS_Store`,
+`Thumbs.db`, `._*`) are left out. Links are reported as problems, never followed.
+
+```
+python -m unittest tests.test_archive_copy -v
+```
+
+## cut_compare.py
+
+What changed between two versions of a cut, seen from the grade : for a re-edit after picture lock.
+
+```
+python cut_compare.py OLD.edl NEW.edl --fps 23.976
+```
+
+It lists the shots to grade (new clip, or another part of a known one), the shots to render again
+(longer than the old render with its `--handles`, default 24), changed speeds, moved shots and
+removed shots, with their screen time. When there is work it also writes an EDL of markers for the
+new timeline : red to grade, yellow to render again, purple for speed. Exit codes : 0 nothing to
+do, 1 work, 2 could not run.
+
+**Limits.** CMX3600, non-drop-frame, one video track per EDL. Clips are matched by name, so a
+renamed file reads as new. Reframes, effects and the extra frames a dissolve
+needs are not measured : check them against the reference. The marker file follows Resolve's format but has not
+been imported in Resolve yet.
+
+```
+python -m unittest tests.test_cut_compare -v
+```
+
+## notes_markers.py
+
+A client's timecoded notes, pasted as text, to an EDL of colored markers for Resolve.
+
+```
+python notes_markers.py notes.txt --fps 23.976 --name PROJECT_v2_Notes_Client
+```
+
+A note starts with its timecode : `03:31`, `03.31`, `01:03:31`, `01:00:03:12`, or a range. Lines
+under it continue it ; a line on its own after a blank one is a general note, on the first frame.
+Notes counted from zero are moved to `--start` (default 01:00:00:00). Colors come from keywords in
+French and English : yellow for level, cyan for color, red for a mistake, green for general notes,
+purple for the rest. A timecode it cannot read stops it, with the line number, and writes nothing.
+
+**Limits.** `MM:SS` is read as timecode. A web player shows real time, which at 23.976 or 29.97 fps
+drifts by 3.6 s per hour. It does not know where the timeline ends. The colors are a first guess.
+
+```
+python -m unittest tests.test_notes_markers -v
+```
+
+## Color Assistant, the window
+
+`app/Color Assistant.pyw` is one window with four tabs, in the order of a job : *Prep*, *Grade*,
+*Deliver*, *Archive*. Needs `pip install PySide6`.
+
+On Windows, `powershell -ExecutionPolicy Bypass -File app\install.ps1` adds it to the Start menu, from
+where it can be pinned to the taskbar. It still runs from this folder, so an update needs no new
+install. Run it again after moving the folder or changing Python ; `-Remove` takes it away.
+
+- The script pages build the command of a script above and show its report. Two can run at once.
+- The live pages follow Resolve through `resolve_watch.py`, a separate process that runs only while
+  a page needs it. They need Resolve Studio with external scripting set to Local.
+- Everything the window remembers is in `~/.color-assistant` : settings, notes, thumbnails.
+
+Anything that changes Resolve starts with your click, is refused if the timeline changed in the
+meantime, and counts as done only when Resolve answers `True`. The live pages were tested against
+a fake Resolve (`tests/fake_resolve`), not yet on a real project.
+
+Every text of the window is in English ; `tests/test_app.py` fails on a French one. Client notes are
+still read in French and English.
+
+To add a tool, write a page in its own file and add it to `PLACES` in `app/app.py`.
+
+### Notes
+
+The timeline's markers and your own notes in one list to tick off, with the clip under the playhead
+and every other place it is used. A click moves the playhead ; nothing else changes in Resolve.
+
+- A note belongs to a media and a source frame, so it follows its shot when the cut changes.
+  *More > Bring notes from…* brings the notes of another timeline of the project.
+- Thumbnails are taken on the Color page, when the playhead rests on a noted shot.
+- Ctrl+Z undoes ticks and edits. *More > Export as PDF…* prints the list.
+- Your notes are saved as text. The client's markers are not : only a hash of each tick is kept.
+
+*Notes to markers* can also put pasted notes straight into the open timeline, and take back
+that batch.
+
+### Find clips
+
+Filters the clips of the timeline by name, reel, codec, resolution, frame rate, bit depth, camera,
+color, flag, group, state and zone, all combined. A click moves the playhead. The clips found, or
+the ones selected, can take a color, a flag or a group, be enabled or disabled, or be sorted into
+colors or groups by one of those values. A clip that already has a group keeps it unless asked,
+because a group brings its Pre-Clip and Post-Clip. *Undo* puts back what was there, except on
+clips changed since.
+
+### Scenes
+
+Groups the clips into scenes, one flag color each, and matches a scene to its hero with
+`shot_match.py`. Nothing of the solver is copied : `scene_match.py` calls it in its own process.
+
+1. Select pictures, choose a scene, “Move”. The flag replaces the one the clip had. “Suggest
+   scenes” runs Scene Map and asks before setting any flag. A flag can follow the media to
+   its other uses ; the page says so when that happens.
+2. “Hero” puts a clip marker named Hero, the one First Pass reads. “Suggest a hero” asks
+   ShotMatch for one. Grade the hero's `Linear` node.
+3. “Match scene” shows the hero's face and each shot's, before and after, all at one size ;
+   “Full frames” shows the frames. The faces lead (`face_match.py`) : the level of the main
+   face goes to the hero's, its hue part of the way, and all shots of one source file get one
+   value, unless face and set both say the light changed. A shot without a usable face is matched
+   on the set, and says so. “Set” matches everything on the set. It writes nothing : nodes go off for the
+   capture and come back, also when stopped. The first run of a session says so before Resolve
+   changes page. Shots to look at first come first (unsteady
+   measure, or more than 1.5 stop from the hero) : a help, not a proof.
+4. “Write” replaces the Gain of the `Linear` node of the ticked shots, in the version they are
+   on. A trial goes first into a temporary copy of one grade, because `SetCDL` writes into the layer
+   on screen and Resolve cannot say which one that is. Then each shot has a copy, “Before ShotMatch”,
+   until its image is checked : the copy is deleted, or takes its place back if the image does not
+   follow. Clips on a remote version, and nodes that hold more than a Gain, are left alone.
+5. “Restore previous” writes back the Gain each node had, measured before the match, with the
+   same checks. A shot graded since is left as it is.
+
+Tick “New frames” after changing layers 1 or 2 : frames are kept 48 h (see `shot_match.py`).
+Previews and the list of what was written live in `~/.color-assistant/scenes`.
+Writing in the current version and restoring were each done once in a real project, on 29 shots
+(2026-12-23). Try it on a copy of a project first.
+
+### Nodes on/off
+
+Up to five switches, by node label, for the current clip or the whole timeline. Only what a switch
+turned off comes back on : a node you had off yourself stays off. The list is written to
+`~/.color-assistant/switched_off.json` before the first node goes dark, so *Turn all back on* works
+even after a crash. The keys Ctrl+Alt+F1 to F5 work inside Resolve while the window is open.
+Needs Resolve 21.2, the first version that can read whether a node is on.
+
+A node is remembered in the version that was active. Load another version while it is off, and the
+first one stays off.
+
+### Pre-render check
+
+Reads every node of the timeline, the groups and the clips. Reports the ones that are on and carry
+a name you watch for (by default *Checker* and *Face-Off*, in the label, the OFX or the LUT), and
+the ones a switch left off. Reading nothing is reported as not checked, never as a pass.
+
+### Renders from markers
+
+One render per marker, chosen by color, text, skip and limit. Names are built from a pattern
+(number, marker name, note, timecode, length, timeline), and all shown before anything is added. A
+double, an empty name or a file already in the folder blocks the button. Adding is all or none : a
+refused job, or in and out points that do not read back, takes the others off the queue. Loading
+the preset replaces the current Deliver settings. Nothing is ever started.
+
+```
+python -m unittest tests.test_app tests.test_live_notes tests.test_clips tests.test_nodes tests.test_render -v
+```
+
 ## shot_match.py
 
 First-pass shot matching on the Color page. Park the playhead on the hero, select the other
 clips of the scene, run the script. Each clip is matched to the hero as graded, with Gain
 R/G/B only, in the node labelled `Linear` at the head of layer 3.
 
-### In MagicScript (where it lives)
+### In MagicScript (retired)
+
+ShotMatch is now used from Color Assistant, “Scenes”. This wrapper still builds, but is no longer
+installed.
 
 One script, **ShotMatch** (Colour), with a Mode box: Scene Map, First Pass Preview, First Pass
 Apply, Collect or Collect Final. Scene Map gives each scene of the timeline its own flag colour
@@ -100,9 +303,9 @@ Install it twice in
 
 | Saved as | Does |
 |---|---|
-| `Shot Match Preview.py` | prints the values, saves a CSV and a before/after contact sheet to `Documents/ShotMatch/`. Writes nothing into the grade. |
+| `Shot Match Preview.py` | prints the values, saves a CSV and a before/after contact sheet to `~/Code/ShotMatch/`. Writes nothing into the grade. |
 | `Shot Match Apply.py` | the same, then writes Gain into each shot's Linear node. The hero is left as it is |
-| `Shot Match Collect.py` | on a scene you matched by hand: measures what each Linear node does and saves it to `Documents/ShotMatch/collect_*/`. Writes nothing into the grade |
+| `Shot Match Collect.py` | on a scene you matched by hand: measures what each Linear node does and saves it to `~/Code/ShotMatch/collect_*/`. Writes nothing into the grade |
 | `Shot Match Collect Final.py` | the same, on a finished scene, plus each clip with its whole grade on (`final/`), to see what the finished grade lines up. Writes nothing into the grade |
 
 The file decides from its own name : only a name containing "Apply" writes. Output appears in
@@ -117,7 +320,7 @@ the frame better; otherwise it reads "not used". A node with curves or saturatio
 stills with the node off, the hero with it on (`hero_graded.tif`) and `truth.json`, zips
 them, keeps only the zip and opens Explorer on it.
 
-`Documents/ShotMatch/` stays small : Preview and Apply delete their stills (12 MB a clip)
+`~/Code/ShotMatch/` stays small : Preview and Apply delete their stills (12 MB a clip)
 once solved and keep the CSV, the contact sheet and the list of clips written. At the start
 of every run, runs older than 30 days are deleted (`KEEP_DAYS`). Only the names the script
 creates are touched; anything else in that folder is left alone. Each collected scene is one
@@ -132,8 +335,9 @@ What it does to the project while it runs :
 - exports the middle frame of each clip with `ExportFrame` (21.1.2), without moving the playhead, plus two smaller frames (at 20 % and 80 % of the clip) that the solver pools with it; on older versions it moves the playhead to the middle frame only, and back;
 - prints its progress and the time left in the Console every 10 s;
 - switches off every node of layers 3 and 4 and of the group Post-Clip graph (the hero's
-  Linear node stays on), exports a still, then switches them back on. The API has no way to
-  read whether a node was already off, so a node you had switched off yourself comes back on;
+  Linear node stays on), exports a still, then switches them back on. A node you
+  had switched off yourself stays off (Resolve 21.2 and later ; before, the API could not read
+  it and the node came back on);
 - Apply only : **show layer 3 in the node editor before running.** `SetCDL` has no layer
   argument and writes into whichever layer is on screen (run from layer 4, it wrote node 1
   of layer 4). The 21.1 API has no call to pick or read that layer, so after the solve a
