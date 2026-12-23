@@ -214,8 +214,8 @@ Groups the clips into scenes, one flag color each, and matches a scene to its he
 
 Tick “New frames” after changing layers 1 or 2 : frames are kept 48 h (see `shot_match.py`).
 Previews and the list of what was written live in `~/.color-assistant/scenes`.
-Writing in the current version is only tested with a fake Resolve so far. Try it on a copy of a
-project first.
+Writing in the current version and restoring were each done once in a real project, on 29 shots
+(2026-12-23). Try it on a copy of a project first.
 
 ### Nodes on/off
 
