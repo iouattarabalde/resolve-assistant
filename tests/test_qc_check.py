@@ -99,7 +99,7 @@ class QCFixtures(unittest.TestCase):
         code = qc_check.main([str(renders), "--sources", str(self.sources),
                               "--edl", str(self.edl), "--handles", str(HANDLES),
                               "--out", str(self.out / renders.name)])
-        report = next((self.out / renders.name).glob("QC_*[0-9].md")).read_text()
+        report = next((self.out / renders.name).glob("QC_*[0-9].md")).read_text(encoding="utf-8")
         return code, report
 
     def test_clean_delivery_passes(self):
