@@ -5,6 +5,7 @@ Any call that is not defined here raises, so a new call to the real API cannot s
 import base64
 import json
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -100,6 +101,95 @@ class Item:
     def GetClipEnabled(self): return self.now().get("on", True)
     def GetNodeGraph(self, layer=1): return Graph("clips", self.n, "graph", str(layer))
 
+    def GetMarkers(self): return {int(k): v for k, v in self.now().get("marks", {}).items()}
+
+    def AddMarker(self, frame, color, name, note, duration, data=""):
+        assert 0 <= frame < self.c["b"] - self.c["a"]
+        return self.set(marks={**self.now().get("marks", {}), str(frame): {
+            "name": name, "note": note, "color": color, "duration": duration, "customData": data}})
+
+    def DeleteMarkerByCustomData(self, data):
+        marks = self.now().get("marks", {})
+        hit = next((k for k, m in marks.items() if m.get("customData") == data), None)
+        return hit is not None and self.set(marks={k: m for k, m in marks.items() if k != hit})
+
+    # a version holds the graph and the wheels ; the clip shows the current one
+    def GetCurrentVersion(self):
+        c = self.now()
+        return {"versionName": c.get("version", "Version 1"), "versionType": c.get("remote", 0)}
+
+    def GetVersionNameList(self, kind):
+        return [self.GetCurrentVersion()["versionName"], *self.now().get("versions", {})]
+
+    def AddVersion(self, name, kind):
+        if name in self.GetVersionNameList(0) or self.c["name"] in state().get("no_version", []):
+            return False
+        def work(s):
+            c = s["clips"][self.n]
+            c.setdefault("versions", {})[c.get("version", "Version 1")] = json.loads(json.dumps(
+                {"graph": c["graph"], "cdl": c.get("cdl", {})}))
+            c["version"] = name
+            if s.get("blank_versions"):
+                c["graph"], c["cdl"] = {k: [] for k in c["graph"]}, {}
+            if s.get("dull_versions"):               # same nodes, but the wheels are lost
+                c["cdl"] = {}
+        return change(work)
+
+    def LoadVersionByName(self, name, kind):
+        def work(s):
+            c = s["clips"][self.n]
+            if name not in c.get("versions", {}):
+                return False
+            c["versions"][c.get("version", "Version 1")] = {"graph": c["graph"], "cdl": c.get("cdl", {})}
+            c.update(c["versions"].pop(name), version=name)
+        return change(work)
+
+    def DeleteVersionByName(self, name, kind):
+        return change(lambda s: s["clips"][self.n].get("versions", {}).pop(name, None) is not None)
+
+    def SetCDL(self, cdl):
+        """Lands in the layer the node editor shows, as Resolve does."""
+        def work(s):
+            assert s.get("page") == "color", "written outside the Color page"
+            s["writes"] = s.get("writes", 0) + 1
+            shown = s.get("shown", 3) if s["writes"] < s.get("shown_until", 10 ** 9) else 4
+            s["clips"][self.n].setdefault("cdl", {})[str(shown)] = cdl
+        return change(work)
+
+    def ExportFrame(self, offset, options):
+        s = state()
+        time.sleep(s.get("slow", 0))
+        assert 0 <= offset < self.c["b"] - self.c["a"]
+        if self.c["name"] in s.get("no_picture", []):
+            return {"success": False}
+        c = s["clips"][self.n]
+        if options["outputType"] != "file":
+            import io
+            from PIL import Image
+            out = io.BytesIO()
+            Image.new("RGB", (320, 180), (int(90 * c.get("light", 1)),) * 3).save(out, "JPEG")
+            return {"success": True, "data": base64.b64encode(out.getvalue()).decode()}
+        import numpy as np
+        size = options.get("maxDimension", 480)
+        w, h = size, size * 9 // 16
+        rng = np.random.default_rng(self.n)
+        paint = np.array([[.18, .18, .18], [.05, .05, .05], [.40, .36, .30], [.08, .14, .04],
+                          [.30, .20, .12], [.10, .12, .20]])
+        lin = paint[rng.integers(0, 6, (h // 15, w // 15))].repeat(15, 0).repeat(15, 1)
+        lin = lin * rng.lognormal(0, .12, lin.shape[:2])[..., None] * c.get("light", 1)
+        for layer, cdl in sorted(c.get("cdl", {}).items()):
+            node = c["graph"].get(layer, [])[int(cdl["NodeIndex"]) - 1:][:1]
+            if node and node[0][1]:
+                slope, off, power = (np.array([float(x) for x in cdl[k].split()])
+                                     for k in ("Slope", "Offset", "Power"))
+                lin = np.maximum(lin * slope + off, 1e-6) ** power
+        enc = np.where(lin <= .00262409, lin * 10.44426855,
+                       .07329248 * (np.log2(np.maximum(lin + .0075, 1e-10)) + 7))
+        img = np.clip(enc, 0, 1)
+        import tifffile
+        tifffile.imwrite(options["filePath"], (img * 65535).astype(np.uint16))
+        return {"success": True}
+
     def set(self, **values):
         time.sleep(state().get("slow", 0))
         def work(s):
@@ -137,6 +227,8 @@ class Timeline:
     def GetStartFrame(self): return 86400
     def GetCurrentTimecode(self): return state()["tc"]
     def GetTrackCount(self, kind): return 1
+    def GetIsTrackEnabled(self, kind, n): return True
+    def GetSettings(self): return {"timelineFrameRate": "24", "timelineDropFrameTimecode": "0"}
     def GetItemListInTrack(self, kind, n): return [Item(*x) for x in enumerate(state()["clips"])]
     def GetMarkers(self): return {float(k): v for k, v in state()["markers"].items()}
 
@@ -179,7 +271,7 @@ class Timeline:
 class Project:
     def GetUniqueId(self): return "p1"
     def GetName(self): return "PROJET_TEST"
-    def GetSetting(self, key): return {"nodeStackLayers": "2"}[key]
+    def GetSetting(self, key): return {"nodeStackLayers": state().get("layers", "2")}[key]
     def GetRenderPresetList(self): return ["ProRes 4444 XQ", "H264 review"]
     def GetCurrentRenderMode(self): return state().get("mode", 0)
     def GetRenderJobList(self): return state().get("jobs", [])
@@ -225,8 +317,22 @@ class Project:
 
 class Resolve:
     def GetProjectManager(self): return self
+    def GetCurrentPage(self): return state().get("page", "edit")
+    def OpenPage(self, page): return change(lambda s: s.update(page=page))
     def GetCurrentProject(self): return Project()
 
 
+class NoSkin:
+    """ShotMatch's skin finder, without MediaPipe : the painted frames have no people."""
+    reason = None
+    def pixels(self, enc, step=1):
+        import numpy as np
+        return np.zeros((0, 3))
+    def face_share(self, enc): return 0.0
+    def close(self): pass
+
+
 def scriptapp(name):
+    if "shot_match" in sys.modules:
+        sys.modules["shot_match"].SkinFinder = NoSkin
     return Resolve() if state()["open"] else None

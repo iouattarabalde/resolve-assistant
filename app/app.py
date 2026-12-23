@@ -25,10 +25,11 @@ from notebook import Notebook  # noqa: E402
 from notes_page import NotesPage, PastePage  # noqa: E402
 from render_page import CheckPage, RenderPage  # noqa: E402
 from runner import TOOLS, RunPage  # noqa: E402
+from scenes_page import ScenesPage  # noqa: E402
 
 # the order of a job. The ids are those of runner.TOOLS and of Window.build
 PLACES = [("Préparer", ["prep", "cut"]),
-          ("Grader", ["live", "notes", "clips", "nodes"]),
+          ("Grader", ["live", "notes", "clips", "scenes", "nodes"]),
           ("Livrer", ["check", "render", "qc"]),
           ("Archiver", ["copy", "verify", "compare"])]
 
@@ -92,6 +93,9 @@ class Window(QMainWindow):
         self.add("live", "Notes", NotesPage(self.link, Notebook(self.home / "notes.json"),
                                             self.home / "thumbs"))
         self.add("clips", "Trouver des plans", ClipsPage(self.link))
+        scenes = ScenesPage(self.link, self.settings, self.home / "scenes")
+        scenes.running.connect(lambda on: self.mark("scenes", on))
+        self.add("scenes", "Scènes", scenes)
         self.add("nodes", "Nodes on/off", NodesPage(self.link, self.settings,
                                                     self.home / "switched_off.json"))
         self.add("check", "Vérification avant rendu", CheckPage(self.link, self.settings,
@@ -139,6 +143,15 @@ class Window(QMainWindow):
                                                 "maintenant la coupe en plein milieu. Fermer quand même ?"):
             e.ignore()
             return
+        scenes = self.pages["scenes"]
+        if scenes.active():
+            if not ui.confirm(self, "ShotMatch travaille dans Resolve. L'arrêter et fermer ?"):
+                e.ignore()
+                return
+            if not scenes.shut():
+                ui.tell("ShotMatch n'a pas fini de rallumer les nodes. Attends un peu, puis referme.")
+                e.ignore()
+                return
         for i in busy:
             self.pages[i].shut()
         self.pages["nodes"].shut()

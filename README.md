@@ -179,6 +179,30 @@ colors or groups by one of those values. A clip that already has a group keeps i
 because a group brings its Pre-Clip and Post-Clip. *Annuler* puts back what was there, except on
 clips changed since.
 
+### Scènes
+
+Groups the clips into scenes, one flag color each, and matches a scene to its hero with
+`shot_match.py`. Nothing of the solver is copied : `scene_match.py` calls it in its own process.
+
+1. Select pictures, choose a scene, « Ranger ». The flag replaces the one the clip had. « Proposer
+   un découpage » runs Scene Map and asks before setting any flag. A flag can follow the media to
+   its other uses ; the page says so when that happens.
+2. « Héros » puts a clip marker named Hero, the one First Pass reads. « Proposer un héros » asks
+   ShotMatch for one. Grade the hero's `Linear` node.
+3. « Matcher la scène » shows every shot before and after. It writes nothing : nodes go off for the
+   capture and come back, also when stopped. Shots to look at first come first (unsteady
+   measure, or more than 1.5 stop from the hero) : a help, not a proof.
+4. « Écrire » writes the ticked shots. Each gets a new local version « ShotMatch », a copy of the
+   current one, which stays as it was. The first shot is checked on the image before the others,
+   because `SetCDL` writes into the layer on screen and Resolve cannot say which one that is. Then
+   every shot is checked, and put back if the image does not follow. Clips on a remote version are
+   left alone.
+5. « Remettre comme avant » loads the version of before. It deletes nothing.
+
+Tick « Images neuves » after changing layers 1 or 2 : frames are kept 48 h (see `shot_match.py`).
+Previews and the list of what was written live in `~/.color-assistant/scenes`.
+Only tested with a fake Resolve so far. Try it on a copy of a project first.
+
 ### Nodes on/off
 
 Up to five switches, by node label, for the current clip or the whole timeline. Only what a switch

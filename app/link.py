@@ -15,7 +15,8 @@ STATES = {"closed": "Resolve est fermé. J'attends qu'il s'ouvre.",
           "error": "Resolve ne répond pas comme prévu. Je réessaie."}
 
 
-READS = {"thumb", "list_clips", "list_nodes", "check", "render_info"}    # safe to cut short
+READS = {"thumb", "list_clips", "list_nodes", "check", "render_info", "list_scenes",
+         "pictures"}    # safe to cut short
 
 
 class Link(QObject):
@@ -35,6 +36,7 @@ class Link(QObject):
         self.closing = False
         self.count = 0
         self.waiting: dict = {}
+        self.locked = ""               # why nothing may be asked : another process works in Resolve
         self.idle = QTimer(self, singleShot=True, interval=1500)
         self.idle.timeout.connect(self.rest_if_idle)
         self.process = QProcess(self)
@@ -97,6 +99,9 @@ class Link(QObject):
 
     def ask(self, do: str, done, **args):
         """Ask resolve_actions for something. done(result, error) is always called once."""
+        if self.locked:
+            done(None, self.locked)
+            return
         if not self.live or self.process.state() != QProcess.Running:
             done(None, self.why or STATES["closed"])
             return

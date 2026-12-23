@@ -149,7 +149,7 @@ def apply(w, project, tl, c) -> dict:
             before = read(item, what)
             value = job["value"]
             if what == "flag":
-                value = sorted({*before, value}) if value else []
+                value = [value] if c.get("replace") and value else sorted({*before, value}) if value else []
             if before == value:
                 same += 1
             elif what == "group" and before and value and not c.get("regroup"):
@@ -197,6 +197,96 @@ def undo(w, project, tl, c) -> dict:
         else:
             failed.append(w.tc(w.clips[x["uid"]]["a"]))
     return {"done": back, "changed": changed, "failed": failed}
+
+
+# ─── scenes ─────────────────────────────────────────────────────
+# The names shot_match.py uses. It is not imported here : it brings numpy with it.
+
+LINEAR = (3, "Linear")
+HERO, HERO_DATA = "Hero", "shot_match_hero"
+
+
+def hero_of(item) -> str:
+    """"ours", "hand" for a marker named Hero that someone placed, or nothing."""
+    found = [m or {} for m in (item.GetMarkers() or {}).values()
+             if text((m or {}).get("name")).casefold().startswith(HERO.casefold())]
+    if not found:
+        return ""
+    return "ours" if all(m.get("customData") == HERO_DATA for m in found) else "hand"
+
+
+def list_scenes(w, project, tl, c) -> list[dict]:
+    """The clips of the enabled tracks, with what ShotMatch goes by."""
+    out, on = [], {}
+    for n, (uid, item) in enumerate(w.items.items()):
+        progress(w, n, len(w.items))
+        clip = w.clips[uid]
+        track = clip["track"]
+        if track not in on:
+            on[track] = bool(tl.GetIsTrackEnabled("video", track))
+        if not on[track]:
+            continue
+        graph = item.GetNodeGraph(LINEAR[0]) if layers(project) >= LINEAR[0] else None
+        linear = bool(graph) and sum(label == LINEAR[1] for _, label in nodes_in(graph)) == 1
+        out.append({"uid": uid, "name": clip["name"], "a": clip["a"], "tc": w.tc(clip["a"]),
+                    "flag": read(item, "flag"), "linear": linear, "hero": hero_of(item)})
+    return sorted(out, key=lambda x: x["a"])
+
+
+def set_hero(w, project, tl, c) -> dict:
+    """One hero in the scene. Only markers of ours are moved."""
+    item = w.items.get(c["uid"])
+    if not item:
+        raise Refused("Ce plan n'est plus dans la timeline.")
+    others = [w.items[u] for u in c["scene"] if u in w.items and u != c["uid"]]
+    by_hand = [i.GetName() for i in others if hero_of(i) == "hand"]
+    if by_hand:
+        raise Refused(f"{by_hand[0]} a déjà un marqueur « Hero » posé à la main. Retire-le dans Resolve.")
+    if not hero_of(item):
+        taken = {round(f) for f in item.GetMarkers() or {}}
+        middle = round(item.GetEnd() - item.GetStart()) // 2
+        at = next(f for f in range(middle, middle + len(taken) + 1) if f not in taken)
+        item.AddMarker(at, "Cream", HERO, "", 1, HERO_DATA)
+        if not hero_of(item):
+            raise Refused("Resolve n'a pas posé le marqueur du héros.")
+    for other in others:
+        while other.DeleteMarkerByCustomData(HERO_DATA) is True:
+            pass
+    left = [i.GetName() for i in others if hero_of(i)]
+    if left:
+        raise Refused(f"{left[0]} porte aussi le marqueur « Hero », sans doute parce que c'est le même média.")
+    return {"name": item.GetName()}
+
+
+def pictures(w, project, tl, c) -> dict:
+    """Small pictures of a few clips, as graded, without moving the playhead."""
+    out = {}
+    for uid in c["uids"]:
+        item = w.items.get(uid)
+        export = getattr(item, "ExportFrame", None) if item else None
+        got = (export(round(item.GetEnd() - item.GetStart()) // 2,
+                      {"outputType": "encodedString", "encodedImageFormat": "jpg", "maxDimension": 320,
+                       "quality": 85}) or {}) if callable(export) else {}
+        out[uid] = got.get("data") if got.get("success") else None
+    return out
+
+
+def load_versions(w, project, tl, c) -> dict:
+    """Back to the version each shot had before ShotMatch. Deletes nothing."""
+    done, changed, failed = [], 0, []
+    for n, x in enumerate(c["items"]):
+        progress(w, n, len(c["items"]))
+        item = w.items.get(x["uid"])
+        now = (item.GetCurrentVersion() or {}) if item else {}
+        if now.get("versionType") != 0 or now.get("versionName") != x["after"]:
+            changed += 1
+            continue
+        item.LoadVersionByName(x["before"], 0)
+        if (item.GetCurrentVersion() or {}).get("versionName") == x["before"]:
+            done.append(x["uid"])
+        else:
+            failed.append(item.GetName())
+    return {"done": done, "changed": changed, "failed": failed}
 
 
 # ─── nodes ──────────────────────────────────────────────────────
@@ -486,5 +576,6 @@ def add_jobs(w, project, tl, c) -> dict:
 
 
 ACTIONS = {f.__name__: f for f in (thumb, add_markers, remove_markers, list_clips, apply, undo,
+                                   list_scenes, set_hero, pictures, load_versions,
                                    list_nodes, switch, pending, check, render_info, add_jobs,
                                    remove_jobs)}
