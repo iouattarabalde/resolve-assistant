@@ -19,3 +19,4 @@ marker_edls/
 # Shot match output: stills of client footage
 _shot_match/
 ShotMatch/
+dist/
