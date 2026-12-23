@@ -22,8 +22,8 @@ print("\n  Values and contact sheet: somewhere")
 class Ctx:
     def __init__(self, kit, **values):
         self.kit_dir, self.logs = kit, []
-        self.vars = {"mode": "Preview", "layer": 3, "node_label": "Linear", "out_dir": "~/Documents/ShotMatch",
-                     "keep_light": True, "hero_flag": "Green", **values}
+        self.vars = {"mode": "First Pass Preview", "layer": 3, "node_label": "Linear", "out_dir": "~/Code/ShotMatch",
+                     "all_scenes": True, "recapture": False, "replace_flags": False, **values}
         self.lib = mock.Mock(expand=lambda p: p.replace("~", "HOME"))
 
     def log(self, text):
@@ -59,18 +59,27 @@ class WrapperTest(unittest.TestCase):
         return __import__("json").loads(line[5:])
 
     def test_preview_passes_the_dialog_settings_and_relays_lines(self):
-        ctx = Ctx(str(self.kit), layer=4, node_label="Lin", keep_light=False)
+        ctx = Ctx(str(self.kit), layer=4, node_label="Lin", all_scenes=False, scene_cyan=True,
+                  scene_lavender=True, recapture=True)
         self.assertEqual(ms.run(ctx), "Values and contact sheet: somewhere")
-        self.assertEqual(self.args(ctx), ["--resolve", "preview", "--layer", "4", "--label", "Lin",
-                                          "--out", "HOME/Documents/ShotMatch", "--hero-flag", "Green",
-                                          "--no-keep-light"])
+        self.assertEqual(self.args(ctx), ["--resolve", "first_pass_preview", "--layer", "4", "--label", "Lin",
+                                          "--out", "HOME/Code/ShotMatch", "--scenes", "Cyan,Lavender",
+                                          "--recapture"])
         self.assertIn("deps first True", ctx.logs)
 
-    def test_only_apply_skips_the_engine_window_because_magicscript_asked(self):
-        apply, collect = Ctx(str(self.kit), mode="Apply"), Ctx(str(self.kit), mode="Collect")
-        ms.run(apply)
-        ms.run(collect)
+    def test_no_scene_ticked_is_refused_before_the_engine_runs(self):
+        with self.assertRaises(ValueError):
+            ms.run(Ctx(str(self.kit), all_scenes=False))
+
+    def test_only_the_writing_modes_skip_the_engine_window_because_magicscript_asked(self):
+        apply, collect = Ctx(str(self.kit), mode="First Pass Apply"), Ctx(str(self.kit), mode="Collect")
+        scene_map = Ctx(str(self.kit), mode="Scene Map", replace_flags=True)
+        for ctx in (apply, collect, scene_map):
+            ms.run(ctx)
         self.assertIn("--confirmed", self.args(apply))
+        self.assertEqual(self.args(scene_map)[:2], ["--resolve", "scene_map"])
+        self.assertIn("--replace-flags", self.args(scene_map))
+        self.assertIn("--confirmed", self.args(scene_map))
         self.assertEqual(self.args(collect)[:2], ["--resolve", "collect"])
         self.assertNotIn("--confirmed", self.args(collect))
         final = Ctx(str(self.kit), mode="Collect Final")
@@ -106,7 +115,7 @@ class WrapperTest(unittest.TestCase):
 
     def test_manifest_has_a_mode_choice_and_declares_its_packages(self):
         mode = next(v for v in ms.MANIFEST["variables"] if v["id"] == "mode")
-        self.assertEqual(mode["choices"], ["Preview", "Apply", "Collect", "Collect Final"])
+        self.assertEqual(mode["choices"], ["Scene Map", "First Pass Preview", "First Pass Apply", "Collect", "Collect Final"])
         self.assertTrue(ms.MANIFEST["destructive"])
         names = {t["name"] for t in ms.MANIFEST["third_party"]}
         self.assertTrue({"numpy", "tifffile", "pillow", "mediapipe"} <= names)

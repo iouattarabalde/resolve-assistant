@@ -54,16 +54,20 @@ R/G/B only, in the node labelled `Linear` at the head of layer 3.
 
 ### In MagicScript (where it lives)
 
-One script, **Shot match to the hero** (Colour), with a Mode box: Preview, Apply, Collect or
-Collect Final.
-The layer, node label, output folder, hero flag colour and "keep part of a big light difference" are boxes in
-its dialog. Build it from this repo, never edit the copies:
+One script, **ShotMatch** (Colour), with a Mode box: Scene Map, First Pass Preview, First Pass
+Apply, Collect or Collect Final. Scene Map gives each scene of the timeline its own flag colour
+(on a timeline that already has flags, only when "Replace existing flags" is ticked). First
+Pass picks a hero in each flagged scene and matches every other shot to it; Preview writes
+nothing, Apply writes Gain into each shot's Linear node. Collect and Collect Final measure a
+scene matched by hand. The layer, node label, output folder, scenes to run and "Recapture
+frames" are boxes in its dialog.
+Build it from this repo, never edit the copies:
 
 ```
-python magicscript/build.py      # -> dist/magicscript/Colour/shot_match.py + _shot_match_engine.py
+python magicscript/build.py      # -> dist/magicscript/Colour/: shot_match.py, _shot_match_engine.py, _timeline_inventory.py
 ```
 
-Copy both files into
+Copy the three files into
 `%APPDATA%\Blackmagic Design\DaVinci Resolve\Support\MagicScript\scripts\Colour\` and press
 Reload. MagicScript skips files starting with `_`, so the engine (a copy of `shot_match.py`) is
 not listed. The script installs numpy, tifffile, Pillow and MediaPipe into MagicScript's
@@ -185,3 +189,17 @@ against a fake Resolve : which nodes are off at export, the playhead and nodes r
 and Gain written to the shot only in apply mode; Collect measuring a known hand Gain and
 the bench scoring it. The third checks the MagicScript wrapper passes the dialog's settings
 to the engine and relays its lines and errors.
+
+## timeline_inventory.py
+
+Read-only inventory of a timeline and a scene map built from it, with no flags. `read_timeline`
+lists every video clip with its camera, source recording and timecode (getters only, nothing
+is written to Resolve). `build_scene_map` groups the clips into recordings (same source file),
+cameras and scenes (recordings whose shooting times touch or overlap, whatever the cut order).
+Clips with no time-of-day timecode take the vote of their timeline neighbours.
+
+```
+python timeline_inventory.py INVENTORY.json
+```
+
+Standard library only. Tests : `python3 -m unittest tests.test_timeline_inventory -v`
