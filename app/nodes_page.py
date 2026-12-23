@@ -251,6 +251,8 @@ class NodesPage(LivePage):
             if error:
                 done(r, error)
                 return
+            self.window().raise_()                   # the key may have been pressed inside Resolve
+            self.window().activateWindow()
             if not ui.confirm(self, f"{'Rallumer' if r['on'] else 'Éteindre'} {r['nodes']} node(s) "
                                     f"« {s['label']} » à {r['places']} endroit(s) ?\n\nJe ne le "
                                     "redemanderai pas pour cette timeline."):

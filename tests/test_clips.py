@@ -181,6 +181,21 @@ class Clips(Desk):
         self.wait(lambda: self.page.timeline == "t2" and not self.page.busy, "other timeline")
         self.assertFalse(self.page.back.isEnabled())
 
+    def test_leaving_the_page_does_not_cut_the_action(self):
+        clips = [{"name": f"P{n}.mov", "a": n * 24, "b": n * 24 + 24} for n in range(150)]
+        self.put(clips=clips, slow=0.02)
+        self.link.tell({"refresh": True})
+        self.wait(lambda: len(self.page.clips) == 150 and not self.page.busy, "read")
+        self.page.act()
+        self.yes = False
+        self.w.close()                                                    # asked, and answered no
+        self.assertIn("coupe en plein milieu", self.said[-1])
+        self.assertTrue(self.w.isVisible())
+        self.w.open_tool("prep")
+        self.wait(lambda: self.link.process.state().value == 0, "reader rests once done")
+        self.assertEqual(set(self.field("color")), {"Orange"})
+        self.assertEqual(len(self.page.past), 1)                          # and can be undone
+
     def test_small_window(self):
         self.w.resize(760, 520)
         self.page.what.setCurrentIndex(self.page.what.findData("group"))

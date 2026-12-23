@@ -61,8 +61,6 @@ class Watch:
         self.start = 0
         self.start = self.frame(tl.GetStartTimecode())
         first = tl.GetStartFrame()
-        self.length = round(tl.GetEndFrame() - first)
-        self.first = round(first)
         self.clips, self.items = {}, {}
         for track in range(1, tl.GetTrackCount("video") + 1):
             for item in tl.GetItemListInTrack("video", track) or []:
@@ -79,7 +77,6 @@ class Watch:
         self.send({"timeline": key[1], "project": key[0], "name": tl.GetName(),
                    "project_name": project.GetName(), "clips": len(self.clips),
                    "base": self.fps[0], "drop": self.fps[1], "start": self.start,
-                   "length": self.length,
                    "places": [[c["media"], c["name"], c["src_a"], c["src_b"], c["a"], c["b"]]
                               for c in self.clips.values()],
                    "seconds": round(time.monotonic() - began, 2)})
@@ -223,6 +220,7 @@ def main() -> int:
             refuse(commands, "Resolve n'est pas prêt : pas de timeline, ou un rendu en cours.")
         except ImportError as e:
             send({"state": "no_api", "detail": str(e)})
+            refuse(commands, "L'API de Resolve est introuvable.")
             time.sleep(5)
         except Exception as e:       # Resolve closed or changed project between two calls
             watch = None

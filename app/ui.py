@@ -34,13 +34,43 @@ def caption(text: str = "") -> QLabel:
     return label
 
 
+def row_name(text: str) -> QLabel:
+    """A form label on the same line as its field."""
+    label = caption(text)
+    label.setWordWrap(False)
+    label.setMinimumHeight(28)
+    return label
+
+
 def say(label: QLabel, text: str, color: str = GREY):
+    label.setTextFormat(Qt.PlainText)            # clip and group names are not HTML
     label.setText(text)
     label.setStyleSheet(f"color: {color}; font-weight: 500;")
 
 
 def confirm(parent, text: str) -> bool:
-    return QMessageBox.question(parent, "Color Assistant", text) == QMessageBox.Yes
+    box = question(parent, text)
+    box.exec()
+    return box.buttonRole(box.clickedButton()) == QMessageBox.AcceptRole
+
+
+def question(parent, text: str) -> QMessageBox:
+    box = QMessageBox(parent)
+    box.setWindowTitle("Color Assistant")
+    box.setTextFormat(Qt.PlainText)
+    box.setText(text)
+    yes = box.addButton("Oui", QMessageBox.AcceptRole)
+    yes.setProperty("primary", True)
+    box.setEscapeButton(box.addButton("Annuler", QMessageBox.RejectRole))
+    box.setDefaultButton(yes)
+    return box
+
+
+def tell(text: str):
+    box = QMessageBox()
+    box.setWindowTitle("Color Assistant")
+    box.setText(text)
+    box.exec()
 
 
 def plain_icon(pix: QPixmap) -> QIcon:

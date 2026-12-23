@@ -175,7 +175,7 @@ class Nodes(Desk):
             self.wait(lambda: not self.page.busy, "done")
             self.page.keys.setChecked(False)
             self.assertEqual(gave, [0x4341])
-            self.assertEqual(self.link.process.state().value, 0)
+            self.wait(lambda: self.link.process.state().value == 0, "reader rests")
 
 
 if __name__ == "__main__":

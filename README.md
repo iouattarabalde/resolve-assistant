@@ -187,8 +187,25 @@ turned off comes back on : a node you had off yourself stays off. The list is wr
 even after a crash. The keys Ctrl+Alt+F1 to F5 work inside Resolve while the window is open.
 Needs Resolve 21.2, the first version that can read whether a node is on.
 
+A node is remembered in the version that was active. Load another version while it is off, and the
+first one stays off.
+
+### Vérification avant rendu
+
+Reads every node of the timeline, the groups and the clips. Reports the ones that are on and carry
+a name you watch for (by default *Checker* and *Face-Off*, in the label, the OFX or the LUT), and
+the ones a switch left off. Reading nothing is reported as not checked, never as a pass.
+
+### Rendus par marqueurs
+
+One render per marker, chosen by color, text, skip and limit. Names are built from a pattern
+(number, marker name, note, timecode, length, timeline), and all shown before anything is added. A
+double, an empty name or a file already in the folder blocks the button. Adding is all or none : a
+refused job, or in and out points that do not read back, takes the others off the queue. Loading
+the preset replaces the current Deliver settings. Nothing is ever started.
+
 ```
-python -m unittest tests.test_app tests.test_live_notes tests.test_clips tests.test_nodes -v
+python -m unittest tests.test_app tests.test_live_notes tests.test_clips tests.test_nodes tests.test_render -v
 ```
 
 ## shot_match.py

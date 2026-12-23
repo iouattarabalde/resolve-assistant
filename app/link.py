@@ -15,6 +15,9 @@ STATES = {"closed": "Resolve est fermé. J'attends qu'il s'ouvre.",
           "error": "Resolve ne répond pas comme prévu. Je réessaie."}
 
 
+READS = {"thumb", "list_clips", "list_nodes", "check", "render_info"}    # safe to cut short
+
+
 class Link(QObject):
     message = Signal(dict)
     changed = Signal()                 # live or not, and why
@@ -32,6 +35,8 @@ class Link(QObject):
         self.closing = False
         self.count = 0
         self.waiting: dict = {}
+        self.idle = QTimer(self, singleShot=True, interval=1500)
+        self.idle.timeout.connect(self.rest_if_idle)
         self.process = QProcess(self)
         self.process.setWorkingDirectory(str(ui.REPO))
         self.process.readyReadStandardOutput.connect(self.read)
@@ -41,8 +46,20 @@ class Link(QObject):
         """The reader runs only while someone needs it."""
         (self.users.add if on else self.users.discard)(who)
         if self.users:
+            self.idle.stop()
             self.start()
         else:
+            self.idle.start()          # going from one live page to the next keeps it running
+
+    def writing(self) -> bool:
+        """An action that changes Resolve is under way."""
+        return any(do not in READS for do, _ in self.waiting.values())
+
+    def rest_if_idle(self):
+        """Closing the reader would cut an action in half, so wait for its answer."""
+        if self.writing():
+            self.idle.start()
+        elif not self.users:
             self.shut()
 
     def start(self):
@@ -51,6 +68,7 @@ class Link(QObject):
             self.process.start(str(ui.PYTHON), [str(ui.REPO / "resolve_watch.py")])
 
     def shut(self):
+        self.idle.stop()
         self.closing = True
         self.process.closeWriteChannel()        # its signal to leave
         if self.process.state() != QProcess.NotRunning and not self.process.waitForFinished(1000):
@@ -61,7 +79,7 @@ class Link(QObject):
         self.set_live(False, STATES["closed"] if self.closing
                       else "Le lecteur de Resolve s'est arrêté. Je le relance.")
         waiting, self.waiting = self.waiting, {}
-        for done in waiting.values():
+        for _, done in waiting.values():
             done(None, "La connexion à Resolve s'est coupée. Vérifie dans Resolve ce qui a été fait.")
         if not self.closing:
             QTimer.singleShot(2000, lambda: self.users and self.start())
@@ -83,7 +101,7 @@ class Link(QObject):
             done(None, self.why or STATES["closed"])
             return
         self.count += 1
-        self.waiting[self.count] = done
+        self.waiting[self.count] = (do, done)
         self.tell({"n": self.count, "do": do, "timeline": self.timeline.get("timeline"), **args})
 
     def read(self):
@@ -98,7 +116,7 @@ class Link(QObject):
 
     def take(self, m: dict):
         if "reply" in m:
-            done = self.waiting.pop(m["reply"], None)
+            _, done = self.waiting.pop(m["reply"], (None, None))
             if done:
                 done(m.get("result"), m.get("error"))
             return

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 
 MARK = "color-assistant:"          # customData of the markers we add, so we only remove ours
@@ -15,6 +16,11 @@ MARK = "color-assistant:"          # customData of the markers we add, so we onl
 
 class Refused(Exception):
     pass
+
+
+def length(tl) -> int:
+    """Read now : the edit may have been trimmed since the reader last looked."""
+    return round(tl.GetEndFrame() - tl.GetStartFrame())
 
 
 # ─── notes ──────────────────────────────────────────────────────
@@ -36,7 +42,8 @@ def add_markers(w, project, tl, c) -> dict:
         raise Refused("La cadence choisie n'est pas celle de la timeline.")
     if c["start"] != w.start:
         raise Refused(f"La timeline commence à {w.tc(0)}. Corrige « Début de la timeline ».")
-    late = [m for m in c["markers"] if m["frame"] >= w.length]
+    total = length(tl)
+    late = [m for m in c["markers"] if m["frame"] >= total]
     if late:
         raise Refused(f"{len(late)} note(s) après la fin de la timeline, à partir de "
                       f"{w.tc(late[0]['frame'])}. Rien n'a été ajouté.")
@@ -46,7 +53,7 @@ def add_markers(w, project, tl, c) -> dict:
         frame = m["frame"]
         while frame in taken:
             frame += 1
-        if frame >= w.length or tl.AddMarker(frame, m["color"], m["text"], "", m["length"],
+        if frame >= total or tl.AddMarker(frame, m["color"], m["text"], "", m["length"],
                                              MARK + c["token"]) is not True:
             failed.append(w.tc(m["frame"]))
             continue
@@ -391,5 +398,93 @@ def name_place(w, key: str, index: int, label: str) -> dict:
     return {**out, "where": f"Groupe {rest}, {'Pre-Clip' if kind == 'pre' else 'Post-Clip'}"}
 
 
+def plain(value: str) -> str:
+    return "".join(c for c in value.casefold() if c.isalnum())
+
+
+def check(w, project, tl, c) -> dict:
+    """Read every node of the timeline for tools that must not reach a render. Changes nothing."""
+    words = [plain(x) for x in c["words"] if plain(x)]
+    lit, count = [], 0
+    for where in ("timeline", "pre", "post", "clip"):
+        for key, graph in graphs(w, project, tl, where, "all"):
+            for i, label in nodes_in(graph):
+                count += 1
+                tools = [text(t) for t in graph.GetToolsInNode(i) or []]
+                hit = next((x for x in (label, *tools) if any(word in plain(x) for word in words)), None)
+                if hit and graph.GetNodeEnabled(i) is True:
+                    lit.append(name_place(w, key, i, hit))
+    return {"lit": lit, "nodes": count, **pending(w, project, tl, {"journal": c["journal"]})}
+
+
+# ─── renders ────────────────────────────────────────────────────
+
+def render_info(w, project, tl, c) -> dict:
+    """What the page needs to plan : presets, markers with name and note apart, what is queued."""
+    return {"length": length(tl), "presets": sorted(project.GetRenderPresetList() or [], key=str.casefold),
+            "markers": [{"frame": round(f), "tc": w.tc(round(f)), "name": text(m.get("name")),
+                         "note": text(m.get("note")), "color": m.get("color", ""),
+                         "duration": max(1, round(m.get("duration") or 1))}
+                        for f, m in sorted((tl.GetMarkers() or {}).items())],
+            "queue": [[text(j.get("TargetDir")), text(j.get("OutputFilename"))]
+                      for j in project.GetRenderJobList() or []]}
+
+
+def single_clip(project) -> bool:
+    """Resolve can take a moment to accept the render mode, so read it back."""
+    for _ in range(4):
+        project.SetCurrentRenderMode(1)
+        if project.GetCurrentRenderMode() == 1:
+            return True
+        time.sleep(0.3)
+    return False
+
+
+def remove_jobs(w, project, tl, c) -> dict:
+    there = {j.get("JobId") for j in project.GetRenderJobList() or []}
+    ours = [i for i in c["ids"] if i in there]
+    return {"done": sum(project.DeleteRenderJob(i) is True for i in ours), "found": len(ours)}
+
+
+def add_jobs(w, project, tl, c) -> dict:
+    """Add renders to the queue, all or none. Never starts them."""
+    if any(j["frame"] + j["frames"] > length(tl) for j in c["jobs"]):
+        raise Refused("La timeline est plus courte qu'avant. Rien n'a été ajouté, actualise.")
+    first = round(tl.GetStartFrame())
+    if project.LoadRenderPreset(c["preset"]) is not True:
+        raise Refused(f"Resolve n'a pas chargé le préréglage {c['preset']}. Rien n'a été ajouté.")
+    if not single_clip(project):
+        raise Refused("Resolve n'est pas passé en mode « Single clip ». Rien n'a été ajouté.")
+    ids, why = [], ""
+    for n, job in enumerate(c["jobs"]):
+        progress(w, n, len(c["jobs"]))
+        start, end = first + job["frame"], first + job["frame"] + job["frames"] - 1
+        try:
+            if project.SetRenderSettings({"SelectAllFrames": False, "MarkIn": start, "MarkOut": end,
+                                          "TargetDir": c["folder"], "CustomName": job["name"]}) is not True:
+                why = "réglages refusés"
+                break
+            uid = project.AddRenderJob()
+        except Exception as e:
+            why = type(e).__name__
+            break
+        if not uid:
+            why = "ajout refusé"
+            break
+        ids.append(uid)
+        made = next((j for j in project.GetRenderJobList() or [] if j.get("JobId") == uid), {})
+        if (made.get("MarkIn"), made.get("MarkOut")) != (start, end):
+            why = f"marques {made.get('MarkIn')} à {made.get('MarkOut')} au lieu de {start} à {end}"
+            break
+    if why:
+        gone = remove_jobs(w, project, tl, {"ids": ids})
+        left = len(ids) - gone["done"]
+        raise Refused(f"« {c['jobs'][n]['name']} » : {why}. "
+                      + (f"{left} rendu(s) restent dans la file, à retirer à la main." if left
+                         else "La file est comme avant."))
+    return {"ids": ids}
+
+
 ACTIONS = {f.__name__: f for f in (thumb, add_markers, remove_markers, list_clips, apply, undo,
-                                   list_nodes, switch, pending)}
+                                   list_nodes, switch, pending, check, render_info, add_jobs,
+                                   remove_jobs)}

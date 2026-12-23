@@ -80,7 +80,7 @@ class LiveNotes(Desk):
         self.link.tell({"goto": 60, "timeline": "t1"})                    # a late click
         answers = []
         self.link.count += 1
-        self.link.waiting[self.link.count] = lambda r, e: answers.append(e)
+        self.link.waiting[self.link.count] = ("thumb", lambda r, e: answers.append(e))
         self.link.tell({"n": self.link.count, "do": "add_markers", "timeline": "t1", "markers": []})
         self.wait(lambda: answers, "a late action is refused")
         self.assertIn("a changé", answers[0])
@@ -194,8 +194,10 @@ class LiveNotes(Desk):
         self.assertFalse(self.page.write.isEnabled())
         self.put(open=True)
         self.wait(lambda: len(self.rows()) == 3, "opened")
-        self.w.open_tool("prep")                                          # no reader off the page
-        self.assertEqual(self.link.process.state().value, 0)
+        self.w.open_tool("clips")                                         # the same reader goes on
+        self.assertEqual(self.link.process.state().value, 2)
+        self.w.open_tool("prep")
+        self.wait(lambda: self.link.process.state().value == 0, "no reader off the live pages")
 
     def test_a_refused_jump_is_said_then_forgotten(self):
         self.ready()

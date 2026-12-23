@@ -10,7 +10,7 @@ import ctypes
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QLockFile, QSettings
 from PySide6.QtWidgets import (QButtonGroup, QHBoxLayout, QListWidget, QMainWindow, QPushButton,
                                QStackedWidget, QVBoxLayout, QWidget)
 
@@ -23,19 +23,20 @@ from link import Link  # noqa: E402
 from nodes_page import NodesPage  # noqa: E402
 from notebook import Notebook  # noqa: E402
 from notes_page import NotesPage, PastePage  # noqa: E402
+from render_page import CheckPage, RenderPage  # noqa: E402
 from runner import TOOLS, RunPage  # noqa: E402
 
-# the order of a job. "notes" is live ; the others are ids of runner.TOOLS
+# the order of a job. The ids are those of runner.TOOLS and of Window.build
 PLACES = [("Préparer", ["prep", "cut"]),
           ("Grader", ["live", "notes", "clips", "nodes"]),
-          ("Livrer", ["qc"]),
+          ("Livrer", ["check", "render", "qc"]),
           ("Archiver", ["copy", "verify", "compare"])]
 
 
 class Window(QMainWindow):
-    def __init__(self, home: Path | None = None):
+    def __init__(self, home: Path):
         super().__init__()
-        self.home = home or Path.home() / ".color-assistant"
+        self.home = home
         self.home.mkdir(parents=True, exist_ok=True)
         self.settings = QSettings(str(self.home / "settings.ini"), QSettings.IniFormat)
         self.setWindowTitle("Color Assistant")
@@ -93,6 +94,9 @@ class Window(QMainWindow):
         self.add("clips", "Trouver des plans", ClipsPage(self.link))
         self.add("nodes", "Nodes on/off", NodesPage(self.link, self.settings,
                                                     self.home / "switched_off.json"))
+        self.add("check", "Vérification avant rendu", CheckPage(self.link, self.settings,
+                                                                self.home / "switched_off.json"))
+        self.add("render", "Rendus par marqueurs", RenderPage(self.link, self.settings))
 
     def add(self, uid: str, name: str, page: QWidget):
         self.names[uid], self.pages[uid] = name, page
@@ -131,6 +135,10 @@ class Window(QMainWindow):
                                    + ". Tout arrêter ?"):
             e.ignore()
             return
+        if self.link.writing() and not ui.confirm(self, "Resolve n'a pas fini la dernière action. Fermer "
+                                                "maintenant la coupe en plein milieu. Fermer quand même ?"):
+            e.ignore()
+            return
         for i in busy:
             self.pages[i].shut()
         self.pages["nodes"].shut()
@@ -143,7 +151,14 @@ def main() -> int:
     if sys.platform == "win32":
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("IsmaelOB.ColorAssistant")
     app = ui.make_app()
-    window = Window()
+    home = Path.home() / ".color-assistant"
+    home.mkdir(parents=True, exist_ok=True)
+    lock = QLockFile(str(home / "open.lock"))        # two windows would overwrite each other's notes
+    lock.setStaleLockTime(0)
+    if not lock.tryLock(200):
+        ui.tell("Color Assistant est déjà ouvert.")
+        return 0
+    window = Window(home)
     if sys.platform == "win32":
         ui.mac_chrome(int(window.winId()))
     window.show()

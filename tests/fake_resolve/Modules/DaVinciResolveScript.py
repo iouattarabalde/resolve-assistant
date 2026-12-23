@@ -96,6 +96,7 @@ class Item:
     def GetNodeGraph(self, layer=1): return Graph("clips", self.n, "graph", str(layer))
 
     def set(self, **values):
+        time.sleep(state().get("slow", 0))
         def work(s):
             if self.c["name"] in s.get("locked", []):
                 return False
@@ -174,6 +175,40 @@ class Project:
     def GetUniqueId(self): return "p1"
     def GetName(self): return "PROJET_TEST"
     def GetSetting(self, key): return {"nodeStackLayers": "2"}[key]
+    def GetRenderPresetList(self): return ["ProRes 4444 XQ", "H264 review"]
+    def GetCurrentRenderMode(self): return state().get("mode", 0)
+    def GetRenderJobList(self): return state().get("jobs", [])
+
+    def LoadRenderPreset(self, name):
+        return name in self.GetRenderPresetList() and change(lambda s: s.update(preset=name, mode=0))
+
+    def SetCurrentRenderMode(self, mode): return change(lambda s: s.update(mode=mode))
+
+    def SetRenderSettings(self, settings):
+        assert set(settings) <= {"SelectAllFrames", "MarkIn", "MarkOut", "TargetDir", "CustomName"}
+        if settings["CustomName"] == state().get("refuse"):
+            return False
+        return change(lambda s: s.update(settings=settings))
+
+    def AddRenderJob(self):
+        def work(s):
+            uid = f"job{s.get('made', 0) + 1}"
+            s["made"] = s.get("made", 0) + 1
+            shift = s.get("shift", 0)
+            s.setdefault("jobs", []).append(
+                {"JobId": uid, "MarkIn": s["settings"]["MarkIn"] + shift, "MarkOut": s["settings"]["MarkOut"],
+                 "TargetDir": s["settings"]["TargetDir"], "preset": s["preset"], "mode": s["mode"],
+                 "OutputFilename": s["settings"]["CustomName"] + ".mov"})
+            return uid
+        return change(work)
+
+    def DeleteRenderJob(self, uid):
+        def work(s):
+            n = len(s["jobs"])
+            s["jobs"] = [j for j in s["jobs"] if j["JobId"] != uid]
+            return len(s["jobs"]) < n
+        return change(work)
+
     def GetColorGroupsList(self): return [Group(n) for n in state().get("groups", {})]
 
     def AddColorGroup(self, name):
