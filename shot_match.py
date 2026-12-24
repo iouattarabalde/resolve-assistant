@@ -397,7 +397,9 @@ def part_balance(gain, hero_gain) -> np.ndarray:
     """The solved Gain with only WB_SHARE of its colour shift away from the hero's own Gain, at the
     same exposure. Part of the shift measured is the set, not the light. 2026-12-23, against a hand
     grade of 1,032 shots, on 13 scenes kept apart: error 0.248 -> 0.189 stop, 11 scenes better.
-    A share that grows with the shift did no better."""
+    A share that grows with the shift did no better. face_match.py uses it on the faces' Gain too:
+    0.187 -> 0.157 on the 185 face-led shots of those scenes, 14 of all 19 scenes better.
+    The skins end up less alike than with the whole shift, still closer than by hand."""
     gain, hero_gain = np.asarray(gain, float), np.asarray(hero_gain, float)
     wb = gain ** WB_SHARE * hero_gain ** (1 - WB_SHARE)
     return wb / luma(wb) * luma(gain)

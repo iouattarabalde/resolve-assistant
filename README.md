@@ -198,7 +198,7 @@ Groups the clips into scenes, one flag color each, and matches a scene to its he
    ShotMatch for one. Grade the hero's `Linear` node.
 3. “Match scene” shows the hero's face and each shot's, before and after, all at one size ;
    “Full frames” shows the frames. The faces lead (`face_match.py`) : the level of the main
-   face goes to the hero's, its hue part of the way, and all shots of one source file get one
+   face goes to the hero's, its hue part of the way (`HUE`, then `WB_SHARE`), and all shots of one source file get one
    value, unless face and set both say the light changed. A shot without a usable face is matched
    on the set, and says so. “Set” matches everything on the set. It writes nothing : nodes go off for the
    capture and come back, also when stopped. The first run of a session says so before Resolve
@@ -357,7 +357,8 @@ group votes how many stops apart the shots are), pulled 40 % towards skin when b
 show skin. Skin comes from MediaPipe's multiclass selfie segmenter; without MediaPipe it
 matches on surfaces only. White balance from the same colour groups, and only half of its
 shift from the hero is applied (`WB_SHARE`) : part of what differs is the set, not the light.
-In Color Assistant, shots matched on a face take their balance from the face instead.
+In Color Assistant, shots matched on a face take their balance from the face, and the same half
+of its shift.
 Tuned on two scenes against hand matches, the half on a hand grade of 1,032 shots.
 
 Shots of one camera angle get one Gain, as in a hand first pass: shots whose thumbnails

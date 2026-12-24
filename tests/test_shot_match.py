@@ -16,6 +16,7 @@ import numpy as np
 import tifffile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import face_match  # noqa: E402
 import shot_match  # noqa: E402
 
 # Surfaces of a scene: linear DWG reflectances, some neutral, some coloured
@@ -85,6 +86,24 @@ class SolverTest(unittest.TestCase):
             tilt = [np.log2(g[a] / g[b]) for g in (own, half, whole)]
             self.assertAlmostEqual(tilt[1], (tilt[0] + tilt[2]) / 2, 6)
             self.assertGreater(abs(tilt[2] - tilt[0]), 0.02)                          # there was a shift to halve
+
+    def test_half_the_balance_shift_of_a_face(self):
+        own = np.array([1.3, 1.0, 0.8])
+        faces = {"A": {"level": 0.5, "hue": np.array([1.4, 0.95, 0.7]), "share": 0.1, "uneven": False},
+                 "B": {"level": 0.1, "hue": np.array([1.1, 0.98, 0.9]), "share": 0.1, "uneven": False}}
+
+        def gains(share, recording):
+            rows = [{"clip": c, "gain": np.ones(3), "surfaces": 0.0, "note": ""} for c in "AB"]
+            with mock.patch.object(shot_match, "WB_SHARE", share):
+                face_match.lead(shot_match, rows, faces, recording, "A", {"gain": own})
+            return rows[1]["gain"]
+        whole, half = (gains(share, {"A": 1, "B": 2}) for share in (1.0, 0.5))
+        self.assertAlmostEqual(shot_match.luma(half), shot_match.luma(whole), 6)      # the face's level untouched
+        for a, b in ((2, 0), (1, 0)):
+            tilt = [np.log2(g[a] / g[b]) for g in (own, half, whole)]
+            self.assertAlmostEqual(tilt[1], (tilt[0] + tilt[2]) / 2, 6)
+            self.assertGreater(abs(tilt[2] - tilt[0]), 0.02)
+        np.testing.assert_allclose(gains(0.5, {"A": 1, "B": 1}), own)                 # the hero's recording : its Gain
 
     def test_long_scenes_split_the_contact_sheet(self):
         with mock.patch.object(shot_match, "SHEET_ROWS", 1):

@@ -122,7 +122,8 @@ def lead(sm, rows: list[dict], faces: dict, recording: dict, hero: str, node: di
 
         def gain(far, clips):
             wb = np.exp(np.mean([np.log(target["hue"] / faces[c]["hue"]) for c in clips], axis=0) * HUE)
-            return 2 ** sm.keep_light(far) * wb / sm.luma(wb)
+            out = 2 ** sm.keep_light(far) * wb / sm.luma(wb)
+            return out if node is None else sm.part_balance(out, node["gain"])      # half the shift, as on the set
         shared = np.array(node["gain"], float) if with_hero else gain(middle, list(apart))
         for r in shots:
             far = apart.get(r["clip"])
