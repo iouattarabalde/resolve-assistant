@@ -36,6 +36,10 @@ TELLS = 0.15                  # the node already gives nearly this image : a wri
 # signals found more bad matches than chance, "light differs" and skin did not.
 UNSTEADY, FAR = 0.4, 1.5
 
+# A file is a finished edit, not a recording, when it gives this many shots and over half of them
+# start where another one ends. Three real episodes, 225 files with 3 shots or more : never over 3 such.
+EDIT = 6
+
 stop = threading.Event()
 
 
@@ -120,6 +124,22 @@ def doubts(row: dict) -> list[str]:
         out.append("unsteady measure")
     if abs(row["surfaces"]) > FAR:
         out.append(f"far from the hero ({row['surfaces']:+.1f} stop)")
+    return out
+
+
+def edited(clips: list) -> set:
+    """The media that hold a finished edit, cut back into shots : one file, many recordings."""
+    used: dict = {}
+    for c in clips:
+        if media := c.GetMediaPoolItem():
+            used.setdefault(media.GetUniqueId(), []).append((c.GetSourceStartFrame(), c.GetSourceEndFrame()))
+    out = set()
+    for media, cuts in used.items():
+        cuts = [(a, b) for a, b in cuts if a is not None and b is not None]
+        starts = {round(a) for a, _ in cuts}
+        joined = sum(bool({round(b), round(b) + 1} & starts) for _, b in cuts)
+        if len(cuts) >= EDIT and joined > len(cuts) / 2:
+            out.add(media)
     return out
 
 
@@ -224,10 +244,14 @@ class Scene:
                     raise Refused("Stopped. Nothing was written.")
         finally:
             finder.close()
-        recording = {}
+        recording, edits = {}, edited(sm.timeline_clips(self.timeline))
         for r in rows:
             media = targets[r["clip"]][0].GetMediaPoolItem()
-            recording[r["clip"]] = media.GetUniqueId() if media else r["clip"]
+            key = media.GetUniqueId() if media else r["clip"]
+            # In a finished edit only the shots of one camera angle are taken as one recording
+            recording[r["clip"]] = (key, r["angle"]) if key in edits else key
+        if edits:
+            send({"log": "One file holds a finished edit : each camera angle in it is matched on its own."})
         face_match.lead(sm, rows, seen, recording, hero, node)
         return seen
 

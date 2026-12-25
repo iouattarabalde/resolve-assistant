@@ -16,6 +16,7 @@ import numpy as np
 import tifffile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import face_match  # noqa: E402
 import shot_match  # noqa: E402
 
 # Surfaces of a scene: linear DWG reflectances, some neutral, some coloured
@@ -72,6 +73,37 @@ class SolverTest(unittest.TestCase):
         self.assertLess(abs(wb_error), 0.15, f"gain {gain}, expected {expected}")
         self.assertTrue((self.folder / "out" / "match_values.csv").exists())
         self.assertTrue((self.folder / "out" / "contact_sheet.jpg").exists())
+
+    def test_half_the_balance_shift_from_the_heros_gain(self):
+        stills = [("A", self.folder / "A_HERO.tif"), ("B", self.folder / "B.tif")]
+        own = np.array([1.3, 1.0, 0.8])
+        node = {"gain": own, "power": np.ones(3), "offset": np.full(3, 25.0)}
+        with mock.patch.object(shot_match, "WB_SHARE", 1.0):
+            whole = shot_match.match_stills(stills, "A", self.folder / "whole", node)[1]["gain"]
+        half = shot_match.match_stills(stills, "A", self.folder / "half", node)[1]["gain"]
+        self.assertAlmostEqual(shot_match.luma(half), shot_match.luma(whole), 6)      # exposure untouched
+        for a, b in ((2, 0), (1, 0)):
+            tilt = [np.log2(g[a] / g[b]) for g in (own, half, whole)]
+            self.assertAlmostEqual(tilt[1], (tilt[0] + tilt[2]) / 2, 6)
+            self.assertGreater(abs(tilt[2] - tilt[0]), 0.02)                          # there was a shift to halve
+
+    def test_half_the_balance_shift_of_a_face(self):
+        own = np.array([1.3, 1.0, 0.8])
+        faces = {"A": {"level": 0.5, "hue": np.array([1.4, 0.95, 0.7]), "share": 0.1, "uneven": False},
+                 "B": {"level": 0.1, "hue": np.array([1.1, 0.98, 0.9]), "share": 0.1, "uneven": False}}
+
+        def gains(share, recording):
+            rows = [{"clip": c, "gain": np.ones(3), "surfaces": 0.0, "note": ""} for c in "AB"]
+            with mock.patch.object(shot_match, "WB_SHARE", share):
+                face_match.lead(shot_match, rows, faces, recording, "A", {"gain": own})
+            return rows[1]["gain"]
+        whole, half = (gains(share, {"A": 1, "B": 2}) for share in (1.0, 0.5))
+        self.assertAlmostEqual(shot_match.luma(half), shot_match.luma(whole), 6)      # the face's level untouched
+        for a, b in ((2, 0), (1, 0)):
+            tilt = [np.log2(g[a] / g[b]) for g in (own, half, whole)]
+            self.assertAlmostEqual(tilt[1], (tilt[0] + tilt[2]) / 2, 6)
+            self.assertGreater(abs(tilt[2] - tilt[0]), 0.02)
+        np.testing.assert_allclose(gains(0.5, {"A": 1, "B": 1}), own)                 # the hero's recording : its Gain
 
     def test_long_scenes_split_the_contact_sheet(self):
         with mock.patch.object(shot_match, "SHEET_ROWS", 1):
@@ -130,6 +162,27 @@ class SolverTest(unittest.TestCase):
             np.testing.assert_allclose(m["offset"], offset, atol=0.06)
             self.assertEqual(m["offset_used"], offset != 25)
             self.assertLess(m["misfit_stops"], 0.05)
+
+    def test_black_bars_do_not_make_two_shots_alike(self):
+        rng = np.random.default_rng(3)
+        for axis in (0, 1):
+            shots = []
+            for _ in range(2):
+                size = (135, 240, 1)
+                enc = np.repeat(rng.uniform(.3, .6, (9, 16, 1)).repeat(15, 0).repeat(15, 1), 3, 2)
+                edge = size[axis] // 8
+                for part in (slice(0, edge), slice(-edge, None)):
+                    enc[(part, slice(None)) if axis == 0 else (slice(None), part)] = 0
+                shots.append(enc.repeat(8, 0).repeat(8, 1).astype(np.float32))
+            a, b = (shot_match.fingerprint(s) for s in shots)
+            self.assertLess(a @ b, .5)
+            self.assertGreater(a @ shot_match.fingerprint(shots[0] * 1.02), shot_match.SAME_ANGLE)
+        plain = rng.uniform(.3, .6, (135, 240, 3))
+        self.assertEqual(shot_match.without_bars(plain).shape, plain.shape)
+        plain[:, :40] = 0                                             # a black door on one side is picture
+        self.assertEqual(shot_match.without_bars(plain).shape, plain.shape)
+        black = np.zeros((135, 240, 3))
+        self.assertEqual(shot_match.without_bars(black).shape, black.shape)
 
     def test_same_angle_shots_share_one_gain_unless_the_light_moved(self):
         a, b = np.zeros(48 * 27), np.zeros(48 * 27)
