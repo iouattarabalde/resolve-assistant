@@ -272,13 +272,18 @@ class Faces(Base):
     def test_the_faces_lead(self):
         self.run_it(self.page.go)
         self.assertAlmostEqual(self.gains()["A001.mov"], 1 / 1.4, delta=0.04)    # darker, set or not
-        self.assertFalse(self.page.rows.isColumnHidden(1))
+        rows = self.page.rows
+        self.assertFalse(rows.isColumnHidden(1))
         for r in self.page.plan["rows"]:
             for name in r["face"]:
                 self.assertTrue((self.page.folder() / name).is_file())
         self.shot("visages")
         self.page.view.click()
-        self.assertTrue(self.page.rows.isColumnHidden(1))
+        for width, frame in ((1600, 144), (820, 96)):                 # the hero beside each frame too
+            self.page.resize(width, 700)
+            self.assertEqual(rows.iconSize().width(), frame)
+            self.assertGreaterEqual(rows.columnWidth(1), frame)
+            self.assertFalse(rows.topLevelItem(0).icon(1).isNull())
         self.shot("visages_plans")
         self.run_it(self.page.go, "write")
         self.assertIn("2 shots written", self.text())
@@ -302,6 +307,27 @@ class Faces(Base):
         self.assertEqual(g["A001.mov"], g["A003.mov"])
         row = next(r for r in self.page.plan["rows"] if r["name"] == "A004.mov")
         self.assertIn("no face", row["doubt"][0])
+
+    def test_a_finished_edit_is_not_one_recording(self):
+        """Every shot from one file, each starting in it where the one before ends."""
+        clips = self.get()["clips"] + [clip(5, 1.0), clip(6, 1.0)]
+        for n, c in enumerate(clips):
+            c.update(file="EDIT", flags=["Blue"], src=n * 48, light=1.0, face=(1.0, 1.4, .8, None, None, 1.0, 1.0)[n])
+        clips[3]["light"] = 1.3
+        self.put(clips=clips)
+        self.run_it(self.page.refresh)
+        self.run_it(self.page.go)
+        g = self.gains()
+        self.assertAlmostEqual(g["A001.mov"], 1 / 1.4, delta=0.05)
+        self.assertAlmostEqual(g["A002.mov"], 1 / .8, delta=0.08)
+        self.assertLess(g["A003.mov"], .9)                            # no face : the set, not the hero's Gain
+        for n, c in enumerate(clips):
+            c["src"] = n * 500                                        # the same file, now a camera's
+        self.put(clips=clips)
+        self.run_it(self.page.refresh)
+        self.page.stack.setCurrentIndex(0)
+        self.run_it(self.page.go)
+        self.assertEqual(self.gains()["A001.mov"], self.gains()["A005.mov"])
 
     def test_light_that_changes_in_a_recording(self):
         clips = self.get()["clips"]

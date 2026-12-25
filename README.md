@@ -197,10 +197,12 @@ Groups the clips into scenes, one flag color each, and matches a scene to its he
 2. “Hero” puts a clip marker named Hero, the one First Pass reads. “Suggest a hero” asks
    ShotMatch for one. Grade the hero's `Linear` node.
 3. “Match scene” shows the hero's face and each shot's, before and after, all at one size ;
-   “Full frames” shows the frames. The faces lead (`face_match.py`) : the level of the main
+   “Full frames” shows the frames, the hero's beside them. The faces lead (`face_match.py`) : the level of the main
    face goes to the hero's, its hue part of the way (`HUE`, then `WB_SHARE`), and all shots of one source file get one
    value, unless face and set both say the light changed. A shot without a usable face is matched
-   on the set, and says so. “Set” matches everything on the set. It writes nothing : nodes go off for the
+   on the set, and says so. A finished edit in one file, cut back into shots, is recognised (6 shots
+   or more, over half of them end to end in the file) : there each camera angle counts as a source
+   of its own. “Set” matches everything on the set. It writes nothing : nodes go off for the
    capture and come back, also when stopped. The first run of a session says so before Resolve
    changes page. Shots to look at first come first (unsteady
    measure, or more than 1.5 stop from the hero) : a help, not a proof.
@@ -361,7 +363,7 @@ In Color Assistant, shots matched on a face take their balance from the face, an
 of its shift.
 Tuned on two scenes against hand matches, the half on a hand grade of 1,032 shots.
 
-Shots of one camera angle get one Gain, as in a hand first pass: shots whose thumbnails
+Shots of one camera angle get one Gain, as in a hand first pass: shots whose thumbnails (black bars left out)
 correlate above 0.9 form a group and take its median Gain, or the hero's own Gain when the
 hero is in it. A shot solved more than ⅓ stop from its group keeps its own value (the light
 moved). The hero is also exported with its Linear node off, to measure its Gain, Gamma and Offset:

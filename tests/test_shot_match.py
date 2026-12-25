@@ -163,6 +163,27 @@ class SolverTest(unittest.TestCase):
             self.assertEqual(m["offset_used"], offset != 25)
             self.assertLess(m["misfit_stops"], 0.05)
 
+    def test_black_bars_do_not_make_two_shots_alike(self):
+        rng = np.random.default_rng(3)
+        for axis in (0, 1):
+            shots = []
+            for _ in range(2):
+                size = (135, 240, 1)
+                enc = np.repeat(rng.uniform(.3, .6, (9, 16, 1)).repeat(15, 0).repeat(15, 1), 3, 2)
+                edge = size[axis] // 8
+                for part in (slice(0, edge), slice(-edge, None)):
+                    enc[(part, slice(None)) if axis == 0 else (slice(None), part)] = 0
+                shots.append(enc.repeat(8, 0).repeat(8, 1).astype(np.float32))
+            a, b = (shot_match.fingerprint(s) for s in shots)
+            self.assertLess(a @ b, .5)
+            self.assertGreater(a @ shot_match.fingerprint(shots[0] * 1.02), shot_match.SAME_ANGLE)
+        plain = rng.uniform(.3, .6, (135, 240, 3))
+        self.assertEqual(shot_match.without_bars(plain).shape, plain.shape)
+        plain[:, :40] = 0                                             # a black door on one side is picture
+        self.assertEqual(shot_match.without_bars(plain).shape, plain.shape)
+        black = np.zeros((135, 240, 3))
+        self.assertEqual(shot_match.without_bars(black).shape, black.shape)
+
     def test_same_angle_shots_share_one_gain_unless_the_light_moved(self):
         a, b = np.zeros(48 * 27), np.zeros(48 * 27)
         a[0], b[1] = 1, 1

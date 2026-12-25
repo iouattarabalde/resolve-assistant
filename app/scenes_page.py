@@ -25,6 +25,7 @@ NONE = "No flag"                   # shot_match's name for the clips without a f
 MIXED = ""                         # clips with several flags : no scene until one is chosen
 THUMB = QSize(160, 90)
 SMALL = QSize(144, 81)
+SMALLER = QSize(96, 54)          # three frames side by side and the name of the shot, in a small window
 FACE = QSize(80, 80)
 AT_ONCE = 4                        # pictures a request, so the reader stays quick to answer
 KEEP = 600                         # pictures in memory
@@ -233,6 +234,7 @@ class ScenesPage(LivePage):
         self.by.currentIndexChanged.connect(lambda *_: settings.setValue("scenes/by", self.by.currentData()))
         self.stop.clicked.connect(self.halt)
         self.go.clicked.connect(self.act)
+        self.with_faces, self.sized = False, 0
         self.fit()
         self.show_state()
 
@@ -253,6 +255,7 @@ class ScenesPage(LivePage):
         if self.grid.iconSize() != thumb:
             self.grid.setIconSize(thumb)
             self.grid.setGridSize(thumb + QSize(20, 52))
+        self.columns()
         self.later.start()
 
     # ── where things are ──
@@ -549,15 +552,14 @@ class ScenesPage(LivePage):
         self.plan = plan = self.kept_plan()
         self.rows.blockSignals(True)
         self.rows.clear()
+        self.sized = 0
         if plan:
             with_faces = plan.get("by") == "faces"
             self.view.setVisible(with_faces)
             faces = with_faces and not self.whole
             self.view.setText("Full frames" if faces else "Faces")
             size = FACE if faces else SMALL
-            self.rows.setColumnHidden(1, not faces)
-            for n in (2, 3):
-                self.rows.setColumnWidth(n, 90 if faces else 156)
+            self.with_faces = faces
             self.rows.header().setStretchLastSection(False)      # else the last column keeps its old width
             self.rows.setColumnWidth(5, 40)
             self.rows.header().setStretchLastSection(True)
@@ -565,6 +567,7 @@ class ScenesPage(LivePage):
             hero, *shots = plan["rows"]
             self.lead.setPixmap(self.picture(hero["after"]))
             hero_face = ui.plain_icon(self.picture(hero["face"][0], FACE)) if faces else None
+            hero_frame = ui.plain_icon(self.picture(hero["after"], size))
             unsure = sum(bool(r["doubt"]) for r in shots)
             text = [f"Hero{' suggested by ShotMatch' if plan['picked'] else ''} : {hero['name']}",
                     plural(len(shots)) + (f", {unsure} to look at first" if unsure else "")
@@ -581,10 +584,8 @@ class ScenesPage(LivePage):
                 row.setTextAlignment(4, Qt.AlignRight | Qt.AlignVCenter)
                 row.setToolTip(5, "\n".join([r["clip"], *r["doubt"], *([r["note"]] if r["note"] else [])]))
                 before, after = r["face"] if faces and r.get("face") else (r["before"], r["after"])
-                if faces and r.get("face"):
-                    row.setIcon(1, hero_face)
+                row.setIcon(1, hero_face if faces and r.get("face") else hero_frame)
                 row.setIcon(2, ui.plain_icon(self.picture(before, size)))
-                row.setSizeHint(2, size + QSize(0, 8))
                 if r["gain"]:
                     row.setIcon(3, ui.plain_icon(self.picture(after, size)))
                     row.setFlags(row.flags() | Qt.ItemIsUserCheckable)
@@ -592,9 +593,24 @@ class ScenesPage(LivePage):
                 if r["doubt"]:
                     row.setForeground(5, QColor(ui.WARN))
                 self.rows.addTopLevelItem(row)
-            self.rows.setIconSize(size)
+            self.columns()
         else:
             self.stack.setCurrentIndex(0)
+        self.rows.blockSignals(False)
+
+    def columns(self):
+        """The hero, before and after stay side by side with the name of the shot, whatever the width."""
+        room = self.width() - (0 if self.scenes.isHidden() else self.scenes.width() + 12)
+        size = FACE if self.with_faces else SMALL if room >= 740 else SMALLER
+        if size == self.rows.iconSize() and self.rows.topLevelItemCount() == self.sized:
+            return
+        self.sized = self.rows.topLevelItemCount()
+        self.rows.blockSignals(True)
+        self.rows.setIconSize(size)
+        for n in (1, 2, 3):
+            self.rows.setColumnWidth(n, size.width() + 12)
+        for n in range(self.sized):
+            self.rows.topLevelItem(n).setSizeHint(2, size + QSize(0, 8))
         self.rows.blockSignals(False)
 
     def kept_plan(self, scene: str | None = None) -> dict | None:

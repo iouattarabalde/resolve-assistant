@@ -534,10 +534,25 @@ def match_stills(stills: list[tuple[str, Path]], hero_name: str, out_dir: Path,
     return rows
 
 
+def without_bars(encoded: np.ndarray) -> np.ndarray:
+    """The frame without black bars, on the sides or above and below: flat, dark, and as wide
+    on both edges. A dark corner of the picture is none of these for long."""
+    for _ in range(2):
+        rows = encoded.reshape(len(encoded), -1)
+        flat = (rows.max(1) < 0.12) & (np.ptp(rows, axis=1) < 0.02)
+        if not flat.all():
+            top, bottom = int(np.argmin(flat)), int(np.argmin(flat[::-1]))
+            if min(top, bottom) > 0 and abs(top - bottom) <= 2 and top + bottom < len(flat) / 2:
+                encoded = encoded[top + 1:len(flat) - bottom - 1]      # one more: the edge is soft
+        encoded = encoded.swapaxes(0, 1)
+    return encoded
+
+
 def fingerprint(encoded: np.ndarray) -> np.ndarray:
     """48 x 27 thumbnail of log luma, centred and scaled to unit length: two shots of one
-    camera angle correlate above SAME_ANGLE whatever their exposure or contrast."""
-    y = np.log2(np.maximum(luma(decode_intermediate(encoded[::8, ::8])), 1e-4))
+    camera angle correlate above SAME_ANGLE whatever their exposure or contrast. Black bars
+    are left out: they are alike in every shot, and weigh more than the picture."""
+    y = np.log2(np.maximum(luma(decode_intermediate(without_bars(encoded[::8, ::8]))), 1e-4))
     v = np.asarray(Image.fromarray(y.astype(np.float32)).resize((48, 27), Image.BILINEAR)).ravel()
     v = v - v.mean()
     return v / max(float(np.linalg.norm(v)), 1e-9)
@@ -632,6 +647,8 @@ def group_by_angle(rows: list[dict], prints: dict, hero_gain=None) -> None:
             if float(prints[a] @ prints[b]) > SAME_ANGLE:
                 group[root(b)] = root(a)
     by_name = {r["clip"]: r for r in rows}
+    for r in rows:
+        r["angle"] = root(r["clip"]) if r["clip"] in group else r["clip"]
     groups = {}
     for n in names:
         groups.setdefault(root(n), []).append(by_name[n])
